@@ -3,6 +3,8 @@ export interface WordHit {
   word: string;
   sentence: string | null;
   range: Range;
+  /** The sentence as a DOM range, for "Highlight" from the look-up card. */
+  sentenceRange: Range | null;
 }
 
 function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
@@ -40,6 +42,23 @@ export function wordBounds(text: string, offset: number, lang?: string): [number
   return b > a ? [a, b] : null;
 }
 
+/** [start, end) of the sentence around a character offset, whitespace trimmed. */
+export function sentenceSpan(text: string, offset: number, lang?: string): [number, number] {
+  let a = 0;
+  let b = text.length;
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const seg = new Intl.Segmenter(lang, { granularity: 'sentence' });
+    for (const s of seg.segment(text)) if (offset >= s.index && offset < s.index + s.segment.length) { a = s.index; b = s.index + s.segment.length; break; }
+  } else {
+    a = Math.max(text.lastIndexOf('.', offset - 1), text.lastIndexOf('!', offset - 1), text.lastIndexOf('?', offset - 1)) + 1;
+    const ends = ['.', '!', '?'].map((c) => text.indexOf(c, offset)).filter((i) => i >= 0);
+    b = ends.length ? Math.min(...ends) + 1 : text.length;
+  }
+  while (a < b && /\s/.test(text[a]!)) a++;
+  while (b > a && /\s/.test(text[b - 1]!)) b--;
+  return [a, b];
+}
+
 /** The sentence around a character offset in a block's text. */
 export function sentenceAround(text: string, offset: number, lang?: string): string {
   if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
@@ -70,16 +89,35 @@ export function wordAtPoint(doc: Document, x: number, y: number, lang?: string):
   let block: Node | null = caret.node.parentNode;
   while (block && block.nodeType === Node.ELEMENT_NODE && !BLOCK.test((block as Element).tagName.toUpperCase())) block = block.parentNode;
   let sentence: string | null = null;
+  let sentenceRange: Range | null = null;
   if (block) {
     const walker = doc.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     let full = '';
     let at = -1;
+    const nodes: { node: Node; start: number }[] = [];
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (n === caret.node) at = full.length + b[0];
+      nodes.push({ node: n, start: full.length });
       full += n.textContent ?? '';
     }
-    if (at >= 0) sentence = sentenceAround(full.replace(/\s+/g, ' '), Math.min(at, full.length - 1), lang).slice(0, 600);
+    if (at >= 0) {
+      const [sa, sb] = sentenceSpan(full, Math.min(at, full.length - 1), lang);
+      sentence = full.slice(sa, sb).replace(/\s+/g, ' ').slice(0, 600);
+      const locate = (pos: number, end: boolean) => {
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          const n = nodes[i]!;
+          if (end ? pos > n.start : pos >= n.start) return { node: n.node, offset: Math.min(pos - n.start, n.node.textContent?.length ?? 0) };
+        }
+        return null;
+      };
+      const from = locate(sa, false);
+      const to = locate(sb, true);
+      if (from && to) {
+        sentenceRange = doc.createRange();
+        sentenceRange.setStart(from.node, from.offset);
+        sentenceRange.setEnd(to.node, to.offset);
+      }
+    }
   }
-  b = [b[0], b[1]];
-  return { word: text.slice(b[0], b[1]), sentence, range };
+  return { word: text.slice(b[0], b[1]), sentence, range, sentenceRange };
 }

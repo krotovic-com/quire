@@ -124,4 +124,37 @@ export const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   );
   `,
+  `
+  ALTER TABLE sessions ADD COLUMN user_agent TEXT;
+  ALTER TABLE sessions ADD COLUMN last_seen_at TEXT;
+  CREATE TABLE highlights (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    cfi TEXT NOT NULL,
+    text TEXT NOT NULL,
+    color TEXT NOT NULL,
+    note TEXT,
+    chapter TEXT,
+    percent REAL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX highlights_user_book ON highlights(user_id, book_id);
+  CREATE TABLE dict_packs (
+    language TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    entries INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE TABLE dict_entries (
+    language TEXT NOT NULL,
+    key TEXT NOT NULL,
+    word TEXT NOT NULL,
+    json TEXT NOT NULL
+  );
+  CREATE INDEX dict_entries_lookup ON dict_entries(language, key);
+  `,
 ];

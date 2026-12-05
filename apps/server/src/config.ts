@@ -1,3 +1,4 @@
+import { DEFAULT_PACK_URL } from './services/dictionaries.js';
 import path from 'node:path';
 
 export interface Config {
@@ -10,6 +11,8 @@ export interface Config {
   maxUploadBytes: number;
   webDist: string | null;
   anthropicModel: string;
+  /** URL template for offline dictionary packs ({Language}, {code}); null disables downloads. */
+  dictPackUrl: string | null;
   keys: {
     anthropic: boolean;
     googleBooks: string | undefined;
@@ -37,6 +40,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     maxUploadBytes: Number(env.QUIRE_MAX_UPLOAD_MB ?? 2048) * 1024 * 1024,
     webDist: env.QUIRE_WEB_DIST ?? null,
     anthropicModel: env.QUIRE_AI_MODEL ?? 'claude-opus-5-5',
+    dictPackUrl: env.QUIRE_DICT_PACK_URL === undefined ? DEFAULT_PACK_URL : env.QUIRE_DICT_PACK_URL.trim() && env.QUIRE_DICT_PACK_URL !== 'off' ? env.QUIRE_DICT_PACK_URL.trim() : null,
     keys: {
       anthropic: Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
       googleBooks: env.GOOGLE_BOOKS_API_KEY,

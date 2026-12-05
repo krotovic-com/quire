@@ -3,8 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Book, BookMetadata, MetadataField } from '@quire/shared';
 import { LANGUAGES, languageName } from '@quire/shared';
-import { api, fileUrl } from '../lib/api';
+import { api, highlightsExportUrl, fileUrl } from '../lib/api';
 import { formatBytes, useLibraries, usePresets } from '../lib/hooks';
+import { isOffline, offlineSupported, removeOffline, saveOffline } from '../lib/offline';
+import { HIGHLIGHT_COLORS } from '@quire/shared';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { Dialog, ErrorText, SourceBadge, useToast } from '../components/ui';
@@ -82,6 +84,24 @@ export function BookPage() {
   const book = useQuery({ queryKey: ['book', id], queryFn: () => api.book(id) });
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [offline, setOffline] = useState(() => isOffline(id));
+  const [saving, setSaving] = useState<number | null>(null);
+  const highlights = useQuery({ queryKey: ['highlights', id], queryFn: () => api.highlights(id), enabled: book.data?.format === 'epub' });
+  const toggleOffline = async () => {
+    const bk = book.data!;
+    try {
+      if (offline) { await removeOffline(bk.id); setOffline(false); toast('Removed from this device'); return; }
+      setSaving(0);
+      const count = bk.kind === 'comic' ? (await api.pageCount(bk.id)).count : null;
+      await saveOffline(bk, count, setSaving);
+      setOffline(true);
+      toast('Saved on this device for reading offline');
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setSaving(null);
+    }
+  };
   const onBook = (b: Book) => { qc.setQueryData(['book', b.id], b); void qc.invalidateQueries({ queryKey: ['books'] }); };
   const refresh = useMutation({ mutationFn: () => api.refreshBook(id), onSuccess: (b) => { onBook(b); toast('Details refreshed'); } });
   const accept = useMutation({ mutationFn: () => api.acceptReview(id), onSuccess: onBook });
@@ -144,6 +164,11 @@ export function BookPage() {
           <div className="row wrap">
             <Link className="btn primary" to={`/read/${b.id}`}>{pct > 0 && pct < 0.99 ? `Continue reading · ${Math.round(pct * 100)}%` : pct >= 0.99 ? 'Read again' : 'Start reading'}</Link>
             <a className="btn" href={fileUrl(b.id, true)}><Icon name="download" size={16} /> Download {b.format.toUpperCase()}</a>
+            {offlineSupported() && (
+              <button className="btn" onClick={() => void toggleOffline()} disabled={saving !== null} aria-pressed={offline}>
+                <Icon name={offline ? 'check' : 'bookmark'} size={16} /> {saving !== null ? `Saving… ${Math.round(saving * 100)}%` : offline ? 'Saved offline' : 'Keep offline'}
+              </button>
+            )}
             {b.canEdit && <button className="btn" onClick={() => refresh.mutate()} disabled={refresh.isPending}><Icon name="refresh" size={16} /> {refresh.isPending ? 'Looking up…' : 'Refetch metadata'}</button>}
             {b.canEdit && <button className="btn" onClick={() => setEditing(true)}><Icon name="edit" size={16} /> Edit</button>}
             {writableNotIn.length > 0 && <button className="btn" onClick={() => setAdding(true)}>Add to library…</button>}
@@ -168,6 +193,22 @@ export function BookPage() {
               </div>
             ))}
           </div>
+
+          {!!highlights.data?.length && (
+            <div className="stack" style={{ gap: 8 }}>
+              <div className="row">
+                <span className="eyebrow grow">Your highlights · {highlights.data.length}</span>
+                <Link className="btn sm ghost" to="/words">All highlights</Link>
+                <a className="btn sm ghost" href={highlightsExportUrl(b.id)} download><Icon name="download" size={14} /> Markdown</a>
+              </div>
+              {highlights.data.slice(0, 4).map((h) => (
+                <Link key={h.id} to={`/read/${b.id}?cfi=${encodeURIComponent(h.cfi)}`} className="hl-item" style={{ borderLeftColor: HIGHLIGHT_COLORS[h.color].swatch, textDecoration: 'none', maxWidth: 720 }}>
+                  <span className="hl-text">{h.text}</span>
+                  {h.note && <span className="hl-note">{h.note}</span>}
+                </Link>
+              ))}
+            </div>
+          )}
 
           <div className="row wrap" style={{ gap: 24, alignItems: 'flex-start' }}>
             <div className="stack" style={{ gap: 6 }}>

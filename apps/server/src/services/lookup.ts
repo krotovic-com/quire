@@ -77,7 +77,10 @@ export async function lookup(ctx: AppContext, userId: string, input: { word: str
   const to = s.translateInto;
   const sentence = input.sentence?.slice(0, 600) ?? null;
 
-  const dictionaryP = cached(ctx, `dict:${from}:${word}`, async () => {
+  const offlineHit = ctx.dict?.lookup(from, word) ?? null;
+  const dictionaryP = offlineHit
+    ? Promise.resolve({ senses: offlineHit.senses, pronunciation: offlineHit.pronunciation, source: `${languageName(from)} dictionary · Wiktionary (offline pack)` })
+    : cached(ctx, `dict:${from}:${word}`, async () => {
     const senses = await wiktionary(ctx, word, from);
     if (senses) return { senses, source: `${languageName(from)} dictionary · Wiktionary` };
     if (ctx.ai && !ctx.config.offline) {

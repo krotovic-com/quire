@@ -7,9 +7,11 @@ import { api } from '../lib/api';
 import { useInfo, useLibraries, useMe, usePresets, useSettings } from '../lib/hooks';
 import { Icon } from '../components/Icon';
 import { Avatar, ErrorText, Toggle, useToast } from '../components/ui';
+import { DevicesSection, OfflineDictionaries, StorageSection } from './SettingsSections';
 
 const SECTIONS = [
   ['profile', 'Profile'], ['presets', 'Reading presets'], ['sources', 'Metadata sources'], ['lookup', 'Dictionary & translation'], ['libraries', 'Libraries & sharing'],
+  ['storage', 'Storage & files'], ['devices', 'Devices & sync'],
 ] as const;
 
 function PresetCard({ p, settings, onSave }: { p: Preset; settings: UserSettings; onSave: (patch: Partial<UserSettings>) => void }) {
@@ -169,6 +171,7 @@ export function SettingsPage() {
               </div>
               <span className="xs">Dictionary definitions come from Wiktionary, with AI as a fallback for rare words. Engines that are greyed out need a key in the server configuration.</span>
             </div>
+            <OfflineDictionaries suggested={[...s.knownLanguages, s.translateInto]} />
           </section>
 
           <section id="libraries" className="stack">
@@ -181,6 +184,8 @@ export function SettingsPage() {
               </Link>
             ))}
           </section>
+          <StorageSection />
+          <DevicesSection />
           <ErrorText error={save.error} />
         </div>
       </div>

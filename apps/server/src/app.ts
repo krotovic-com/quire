@@ -20,6 +20,8 @@ import { libraryRoutes } from './routes/libraries.js';
 import { bookRoutes } from './routes/books.js';
 import { uploadRoutes } from './routes/uploads.js';
 import { meRoutes } from './routes/me.js';
+import { readingRoutes } from './routes/reading.js';
+import { DictionaryPacks } from './services/dictionaries.js';
 
 export interface BuildOptions {
   config: Config;
@@ -40,6 +42,8 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
     ai: opts.ai !== undefined ? opts.ai : config.keys.anthropic ? new AnthropicAi(config.anthropicModel) : null,
   };
   const queue = new JobQueue(ctx);
+  const dict = new DictionaryPacks(ctx);
+  ctx.dict = dict;
 
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024, trustProxy: true });
   await app.register(cookie);
@@ -70,6 +74,7 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
   bookRoutes(app, ctx);
   uploadRoutes(app, ctx, queue);
   meRoutes(app, ctx);
+  readingRoutes(app, ctx, dict);
   app.get('/api/health', async () => ({ ok: true }));
 
   if (config.webDist && fs.existsSync(config.webDist)) {

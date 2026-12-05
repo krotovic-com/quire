@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import ePub, { type Book as EpubBook, type Contents, type Rendition, type NavItem, type Location } from 'epubjs';
-import type { PresetSettings } from '@quire/shared';
-import { THEME_COLORS } from '@quire/shared';
+import type { Highlight, PresetSettings } from '@quire/shared';
+import { HIGHLIGHT_COLORS, THEME_COLORS } from '@quire/shared';
 import { readerCss } from './readerCss';
 import { wordAtPoint, type WordHit } from './textAt';
 
@@ -11,7 +11,15 @@ export interface EpubHandle {
   goTo(target: string): void;
   goToPercent(p: number): void;
   clearSelection(): void;
+  /** Search the whole book. Calls onProgress with the fraction of chapters done. */
+  search(query: string, signal: { cancelled: boolean }, onProgress?: (done: number) => void): Promise<SearchHit[]>;
+  /** Jump to a search hit and mark it until the next one. */
+  showHit(cfi: string | null): void;
+  percentOf(cfi: string): number | null;
 }
+
+export interface SearchHit { cfi: string; excerpt: string; href: string }
+export interface TextSelection { cfi: string; text: string; rect: DOMRect }
 
 export interface Relocation { cfi: string; percent: number | null; href: string; atEnd: boolean; remainingLocations: number | null }
 
@@ -23,9 +31,20 @@ interface Props {
   initialCfi: string | null;
   onReady(toc: NavItem[]): void;
   onRelocate(r: Relocation): void;
-  onLookup(hit: WordHit, rect: DOMRect): void;
+  highlights: Highlight[];
+  onLookup(hit: WordHit & { cfi: string | null; sentenceCfi: string | null }, rect: DOMRect): void;
+  onSelect(sel: TextSelection | null): void;
+  onHighlightTap(h: Highlight, rect: DOMRect): void;
   onTapCenter(): void;
   onError(msg: string): void;
+}
+
+interface SpineSection {
+  href: string;
+  linear?: boolean | string;
+  load(request: unknown): Promise<unknown>;
+  unload(): void;
+  find(q: string): { cfi: string; excerpt: string }[];
 }
 
 const LONG_PRESS_MS = 480;
@@ -39,6 +58,8 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
   propsRef.current = props;
   const [locationsReady, setLocationsReady] = useState(false);
   const displayed = useRef(false);
+  const searchMark = useRef<string | null>(null);
+  const drawn = useRef(new Map<string, { cfi: string; key: string }>());
 
   useImperativeHandle(ref, () => ({
     next: () => void rendRef.current?.next(),
@@ -51,6 +72,38 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
     clearSelection: () => {
       const contents = rendRef.current?.getContents() as unknown as Contents[] | undefined;
       contents?.forEach((c) => c.window.getSelection()?.removeAllRanges());
+    },
+    search: async (query, signal, onProgress) => {
+      const b = bookRef.current;
+      const q = query.trim();
+      if (!b || q.length < 2) return [];
+      const items = (b.spine as unknown as { spineItems: SpineSection[] }).spineItems.filter((s) => s.linear !== false && s.linear !== 'no');
+      const hits: SearchHit[] = [];
+      for (let i = 0; i < items.length && hits.length < 500; i++) {
+        if (signal.cancelled) return hits;
+        const item = items[i]!;
+        try {
+          await item.load(b.load.bind(b));
+          for (const m of item.find(q)) hits.push({ cfi: m.cfi, excerpt: m.excerpt.replace(/\s+/g, ' ').trim(), href: item.href });
+        } catch { /* unreadable chapter */ } finally { item.unload(); }
+        onProgress?.((i + 1) / items.length);
+      }
+      return hits;
+    },
+    showHit: (cfi) => {
+      const r = rendRef.current;
+      if (!r) return;
+      if (searchMark.current) r.annotations.remove(searchMark.current, 'highlight');
+      searchMark.current = cfi;
+      if (!cfi) return;
+      void r.display(cfi).then(() => {
+        r.annotations.highlight(cfi, {}, undefined, 'quire-search', { fill: '#4338CA', 'fill-opacity': '0.28', 'mix-blend-mode': 'normal' });
+      });
+    },
+    percentOf: (cfi) => {
+      const b = bookRef.current;
+      if (!b || !locationsReady) return null;
+      try { return b.locations.percentageFromCfi(cfi); } catch { return null; }
     },
   }), [locationsReady]);
 
@@ -82,17 +135,60 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
       let start: { x: number; y: number; t: number } | null = null;
       let longPressed = false;
       const frame = () => win.frameElement?.getBoundingClientRect() ?? new DOMRect();
+      // The word range we selected for a look-up; any other selection is the reader's own.
+      let programmatic: Range | null = null;
+      const toCfi = (r: Range | null) => { if (!r) return null; try { return contents.cfiFromRange(r); } catch { return null; } };
       const lookupAt = (x: number, y: number) => {
         const hit = wordAtPoint(doc, x, y, propsRef.current.language);
         if (!hit) return false;
         const sel = win.getSelection();
+        programmatic = hit.range;
         sel?.removeAllRanges();
         sel?.addRange(hit.range);
         const r = hit.range.getBoundingClientRect();
         const f = frame();
-        propsRef.current.onLookup(hit, new DOMRect(r.left + f.left, r.top + f.top, r.width, r.height));
+        propsRef.current.onSelect(null);
+        propsRef.current.onLookup({ ...hit, cfi: toCfi(hit.range), sentenceCfi: toCfi(hit.sentenceRange) }, new DOMRect(r.left + f.left, r.top + f.top, r.width, r.height));
         return true;
       };
+      /** Is (x, y) on one of the reader's highlights in this chapter? */
+      const highlightAt = (x: number, y: number): { h: Highlight; rect: DOMRect } | null => {
+        for (const h of propsRef.current.highlights) {
+          let range: Range | null = null;
+          try { range = contents.range(h.cfi); } catch { range = null; }
+          if (!range) continue;
+          for (const r of Array.from(range.getClientRects())) {
+            if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+              const b = range.getBoundingClientRect();
+              const f = frame();
+              return { h, rect: new DOMRect(b.left + f.left, b.top + f.top, b.width, b.height) };
+            }
+          }
+        }
+        return null;
+      };
+      // A text selection made by the reader (mouse drag or the phone's selection handles).
+      let selTimer = 0;
+      doc.addEventListener('selectionchange', () => {
+        window.clearTimeout(selTimer);
+        selTimer = window.setTimeout(() => {
+          const sel = win.getSelection();
+          if (!sel || sel.isCollapsed || !sel.rangeCount) {
+            programmatic = null;
+            propsRef.current.onSelect(null);
+            return;
+          }
+          const range = sel.getRangeAt(0);
+          if (programmatic && range.compareBoundaryPoints(Range.START_TO_START, programmatic) === 0 && range.compareBoundaryPoints(Range.END_TO_END, programmatic) === 0) return;
+          programmatic = null;
+          const text = sel.toString().replace(/\s+/g, ' ').trim();
+          const cfi = toCfi(range);
+          if (!text || !cfi) return;
+          const b = range.getBoundingClientRect();
+          const f = frame();
+          propsRef.current.onSelect({ cfi, text: text.slice(0, 5000), rect: new DOMRect(b.left + f.left, b.top + f.top, b.width, b.height) });
+        }, 350);
+      });
       doc.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
         longPressed = false;
@@ -120,6 +216,8 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
         if (Math.hypot(dx, dy) > 10 || Date.now() - s.t > LONG_PRESS_MS) return;
         if ((e.target as Element | null)?.closest?.('a[href]')) return;
         if (!win.getSelection()?.isCollapsed) return;
+        const onMark = highlightAt(e.clientX, e.clientY);
+        if (onMark) { propsRef.current.onHighlightTap(onMark.h, onMark.rect); return; }
         // Tap zones measured against the visible frame, not the scrolled column.
         const f = frame();
         const h = host.current!.getBoundingClientRect();
@@ -198,6 +296,8 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
 
     return () => {
       cancelled = true;
+      drawn.current.clear();
+      searchMark.current = null;
       displayed.current = false;
       ro.disconnect();
       window.clearTimeout(rt);
@@ -207,6 +307,24 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.data]);
+
+  // Draw the reader's highlights; epub.js re-applies them as chapters load.
+  useEffect(() => {
+    const r = rendRef.current;
+    if (!r) return;
+    const dark = props.settings.theme === 'dark';
+    const want = new Map(props.highlights.map((h) => [h.id, { cfi: h.cfi, key: `${h.cfi}|${h.color}|${dark}` }]));
+    for (const [id, d] of drawn.current) {
+      if (want.get(id)?.key !== d.key) { r.annotations.remove(d.cfi, 'highlight'); drawn.current.delete(id); }
+    }
+    for (const h of props.highlights) {
+      if (drawn.current.has(h.id)) continue;
+      r.annotations.highlight(h.cfi, { id: h.id }, undefined, `quire-hl-${h.color}`, {
+        fill: HIGHLIGHT_COLORS[h.color].fill, 'fill-opacity': dark ? '0.38' : '0.42', 'mix-blend-mode': dark ? 'screen' : 'multiply',
+      });
+      drawn.current.set(h.id, want.get(h.id)!);
+    }
+  }, [props.highlights, props.settings.theme, props.data]);
 
   // Re-style live when the preset changes.
   useEffect(() => {

@@ -149,7 +149,7 @@ export function LibraryPage() {
               </button>
             ))}
             <button className="navlink" onClick={() => setSheet('new')}><Icon name="plus" /> New library</button>
-            <button className="navlink" onClick={() => { nav('/words'); setSheet(null); }}><Icon name="list" /> Word list</button>
+            <button className="navlink" onClick={() => { nav('/words'); setSheet(null); }}><Icon name="highlight" /> Highlights & words</button>
           </div>
         </Dialog>
       )}
