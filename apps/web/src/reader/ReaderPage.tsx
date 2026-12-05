@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { NavItem } from 'epubjs';
-import type { Preset, PresetSettings } from '@quire/shared';
+import { EpubCFI, type NavItem } from 'epubjs';
+import type { Highlight, HighlightColor, Preset, PresetSettings } from '@quire/shared';
 import { DEFAULT_PRESETS, THEME_COLORS, languageName } from '@quire/shared';
 import { api, fileUrl } from '../lib/api';
 import { useIsMobile, usePresets, useSettings } from '../lib/hooks';
 import { Icon } from '../components/Icon';
 import { Dialog, useToast } from '../components/ui';
-import { EpubView, type EpubHandle, type Relocation } from './EpubView';
+import { EpubView, type EpubHandle, type Relocation, type SearchHit, type TextSelection } from './EpubView';
+import { HighlightEditor, HighlightsPanel, SearchPanel, SelectionMenu } from './Annotations';
 import { ComicView, type ComicHandle } from './ComicView';
 import { Formatting } from './Formatting';
 import { Lookup } from './Lookup';
@@ -28,6 +29,8 @@ async function loadBookFile(id: string): Promise<ArrayBuffer> {
 
 export default function ReaderPage() {
   const { id = '' } = useParams();
+  const [params] = useSearchParams();
+  const jumpTo = params.get('cfi');
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -40,6 +43,13 @@ export default function ReaderPage() {
   const isComic = b?.kind === 'comic';
   const file = useQuery({ queryKey: ['file', id], queryFn: () => loadBookFile(id), enabled: !!isEpub, staleTime: Infinity, gcTime: 60_000 });
   const pages = useQuery({ queryKey: ['pages', id], queryFn: () => api.pageCount(id), enabled: !!isComic });
+  const highlightsQ = useQuery({ queryKey: ['highlights', id], queryFn: () => api.highlights(id), enabled: !!isEpub });
+  // Reading order, by position in the book.
+  const highlights = useMemo(() => {
+    const cfi = new EpubCFI();
+    return [...(highlightsQ.data ?? [])].sort((a, b) => { try { return cfi.compare(a.cfi, b.cfi); } catch { return (a.percent ?? 2) - (b.percent ?? 2); } });
+  }, [highlightsQ.data]);
+  const setHighlights = (f: (h: Highlight[]) => Highlight[]) => qc.setQueryData<Highlight[]>(['highlights', id], (old) => f(old ?? []));
 
   // Which preset applies: per-book override, else comics default, else default.
   const effectiveId = b ? b.presetId ?? (isComic ? settings.data?.comicsPresetId : null) ?? settings.data?.defaultPresetId ?? null : null;
@@ -54,11 +64,14 @@ export default function ReaderPage() {
   const active = presets.data?.find((p) => p.id === activeId);
 
   const [chrome, setChrome] = useState(true);
-  const [panel, setPanel] = useState<null | 'format' | 'toc'>(null);
+  const [panel, setPanel] = useState<null | 'format' | 'toc' | 'search' | 'notes'>(null);
+  const [selection, setSelection] = useState<TextSelection | null>(null);
+  const [editing, setEditing] = useState<{ id: string; rect: DOMRect; autoFocus?: boolean } | null>(null);
+  const [searchNav, setSearchNav] = useState<{ hits: SearchHit[]; index: number } | null>(null);
   const [toc, setToc] = useState<NavItem[]>([]);
   const [loc, setLoc] = useState<Relocation | null>(null);
   const [page, setPage] = useState<number | null>(null);
-  const [lookup, setLookup] = useState<{ hit: WordHit; rect: DOMRect } | null>(null);
+  const [lookup, setLookup] = useState<{ hit: WordHit & { cfi: string | null; sentenceCfi: string | null }; rect: DOMRect } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const epub = useRef<EpubHandle>(null);
   const comic = useRef<ComicHandle>(null);
@@ -77,7 +90,7 @@ export default function ReaderPage() {
   }, [id, qc]);
 
   const onRelocate = useCallback((r: Relocation) => {
-    setLoc((prev) => { if (prev && prev.cfi !== r.cfi) setLookup(null); return r; });
+    setLoc((prev) => { if (prev && prev.cfi !== r.cfi) { setLookup(null); setSelection(null); setEditing(null); } return r; });
     if (r.percent !== null) saveProgress(r.atEnd ? 1 : r.percent, r.cfi);
   }, [saveProgress]);
 
@@ -105,6 +118,39 @@ export default function ReaderPage() {
     },
     onSuccess: (bk) => { qc.setQueryData(['book', id], bk); void qc.invalidateQueries({ queryKey: ['presets'] }); toast('This book will open with this preset'); },
   });
+
+  const chapterOf = useCallback((href: string) => {
+    const base = href.split('#')[0]!;
+    return flatToc(toc).find((t) => t.href.split('#')[0] === base || base.endsWith(t.href.split('#')[0]!))?.label ?? null;
+  }, [toc]);
+
+  const addHighlight = useMutation({
+    mutationFn: (h: { cfi: string; text: string; color: HighlightColor; note?: string | null }) =>
+      api.addHighlight(id, { ...h, chapter: loc ? chapterOf(loc.href) : null, percent: epub.current?.percentOf(h.cfi) ?? loc?.percent ?? null }),
+    onSuccess: (h) => setHighlights((all) => [...all, h].sort((a, b) => (a.percent ?? 2) - (b.percent ?? 2))),
+    onError: (e: Error) => toast(e.message),
+  });
+  const updateHighlight = useMutation({
+    mutationFn: ({ hid, patch }: { hid: string; patch: { color?: HighlightColor; note?: string | null } }) => api.updateHighlight(hid, patch),
+    onMutate: ({ hid, patch }) => setHighlights((all) => all.map((h) => (h.id === hid ? { ...h, ...patch } : h))),
+    onSuccess: (h) => setHighlights((all) => all.map((x) => (x.id === h.id ? h : x))),
+    onError: (e: Error) => { toast(e.message); void highlightsQ.refetch(); },
+  });
+  const deleteHighlight = useMutation({
+    mutationFn: (hid: string) => api.deleteHighlight(hid),
+    onMutate: (hid) => setHighlights((all) => all.filter((h) => h.id !== hid)),
+    onSuccess: () => toast('Highlight removed'),
+    onError: (e: Error) => { toast(e.message); void highlightsQ.refetch(); },
+  });
+
+  const highlightSelection = async (color: HighlightColor, withNote = false) => {
+    const sel = selection;
+    if (!sel) return;
+    setSelection(null);
+    epub.current?.clearSelection();
+    const h = await addHighlight.mutateAsync({ cfi: sel.cfi, text: sel.text, color });
+    if (withNote) setEditing({ id: h.id, rect: sel.rect, autoFocus: true });
+  };
 
   const chapter = useMemo(() => {
     if (!loc) return null;
@@ -134,6 +180,19 @@ export default function ReaderPage() {
       onUseForBook={() => useForBook.mutate()} />
   );
 
+  const goToHit = (hit: SearchHit, index: number, all: SearchHit[]) => {
+    setSearchNav({ hits: all, index });
+    epub.current?.showHit(hit.cfi);
+    if (mobile) setPanel(null);
+  };
+  const searchPanel = (
+    <SearchPanel run={(q, sig, onProgress) => epub.current?.search(q, sig, onProgress) ?? Promise.resolve([])} chapterOf={chapterOf} onGo={goToHit} />
+  );
+  const notesPanel = (
+    <HighlightsPanel bookId={id} highlights={highlights} onGo={(h) => { epub.current?.goTo(h.cfi); if (mobile) setPanel(null); }} />
+  );
+  const editingHighlight = editing ? highlights.find((h) => h.id === editing.id) : undefined;
+
   return (
     <div style={{ height: '100dvh', display: 'flex', flexDirection: 'column', background: t.page, color: t.ink }}>
       <header style={{ ...barStyle, borderBottom: `1px solid ${t.rule}`, paddingTop: 'calc(8px + env(safe-area-inset-top, 0px))' }}>
@@ -144,7 +203,9 @@ export default function ReaderPage() {
             {isComic ? `Page ${(page ?? 0) + 1} of ${pages.data?.count ?? '…'}` : chapter ?? ''}{!isComic && ` · ${languageName(language)}`}
           </div>
         </div>
-        {isEpub && <button className="btn sm" style={btn} onClick={() => setPanel(panel === 'toc' ? null : 'toc')}><Icon name="toc" size={16} /><span className="hide-mobile">Contents</span></button>}
+        {isEpub && <button className="btn sm" style={btn} aria-label="Contents" aria-pressed={panel === 'toc'} onClick={() => setPanel(panel === 'toc' ? null : 'toc')}><Icon name="toc" size={16} /><span className="hide-mobile">Contents</span></button>}
+        {isEpub && <button className="btn sm" style={btn} aria-label="Search in book" aria-pressed={panel === 'search'} onClick={() => setPanel(panel === 'search' ? null : 'search')}><Icon name="search" size={16} /><span className="hide-mobile">Search</span></button>}
+        {isEpub && <button className="btn sm" style={btn} aria-label="Highlights and notes" aria-pressed={panel === 'notes'} onClick={() => setPanel(panel === 'notes' ? null : 'notes')}><Icon name="highlight" size={16} /><span className="hide-mobile">Notes{highlights.length ? ` · ${highlights.length}` : ''}</span></button>}
         {b.format !== 'pdf' && <button className="btn sm" style={btn} aria-label="Formatting" onClick={() => setPanel(panel === 'format' ? null : 'format')}>Aa<span className="hide-mobile"> Formatting</span></button>}
       </header>
 
@@ -152,10 +213,13 @@ export default function ReaderPage() {
         {error && <div className="error" style={{ margin: 24 }}>{error}</div>}
         {isEpub && file.error && <div className="error" style={{ margin: 24 }}>{(file.error as Error).message}</div>}
         {isEpub && file.data && (
-          <EpubView ref={epub} data={file.data} bookId={id} language={language} settings={draft} initialCfi={b.progress?.location ?? null}
+          <EpubView ref={epub} data={file.data} bookId={id} language={language} settings={draft} initialCfi={jumpTo ?? b.progress?.location ?? null}
+            highlights={highlights}
             onReady={setToc} onRelocate={onRelocate} onError={setError}
-            onLookup={(hit, rect) => { setLookup({ hit, rect }); setChrome(true); }}
-            onTapCenter={() => { setChrome((c) => !c); setLookup(null); }} />
+            onLookup={(hit, rect) => { setLookup({ hit, rect }); setSelection(null); setEditing(null); setChrome(true); }}
+            onSelect={(sel) => { setSelection(sel); if (sel) { setLookup(null); setEditing(null); } }}
+            onHighlightTap={(h, rect) => { setLookup(null); setSelection(null); setEditing({ id: h.id, rect }); }}
+            onTapCenter={() => { setChrome((c) => !c); setLookup(null); setEditing(null); }} />
         )}
         {isComic && pages.data && page !== null && (
           <ComicView ref={comic} bookId={id} count={pages.data.count} page={page} settings={draft} onPage={setPage} onTapCenter={() => setChrome((c) => !c)} />
@@ -166,6 +230,12 @@ export default function ReaderPage() {
           <aside aria-label="Formatting" style={{ width: 360, flex: 'none', overflowY: 'auto', background: '#FFFFFF', color: '#15161A', borderLeft: '1px solid #E3E2DD', padding: 20 }}>
             <div className="sheet-head" style={{ marginBottom: 12 }}><h2 style={{ fontSize: 18 }}>Formatting</h2><button className="icon-btn sm" aria-label="Close" onClick={() => setPanel(null)}><Icon name="close" size={14} /></button></div>
             {formatting}
+          </aside>
+        )}
+        {(panel === 'search' || panel === 'notes') && !mobile && (
+          <aside aria-label={panel === 'search' ? 'Search' : 'Highlights and notes'} style={{ width: 340, flex: 'none', overflowY: 'auto', background: '#FFFFFF', color: '#15161A', borderLeft: '1px solid #E3E2DD', padding: 16 }}>
+            <div className="sheet-head" style={{ marginBottom: 8 }}><h2 style={{ fontSize: 18 }}>{panel === 'search' ? 'Search in book' : 'Highlights & notes'}</h2><button className="icon-btn sm" aria-label="Close" onClick={() => setPanel(null)}><Icon name="close" size={14} /></button></div>
+            {panel === 'search' ? searchPanel : notesPanel}
           </aside>
         )}
         {panel === 'toc' && !mobile && (
@@ -186,8 +256,15 @@ export default function ReaderPage() {
         ) : isEpub ? (
           <>
             <button className="icon-btn sm" style={btn} aria-label="Previous page" onClick={() => epub.current?.prev()}><Icon name="back" size={16} /></button>
-            <span className="grow" style={{ textAlign: 'center' }}>{mobile ? '' : 'Long-press a word to look it up'}</span>
-            <span>{Math.round((percent ?? 0) * 100)}%{minutesLeft !== null && minutesLeft > 0 ? ` · ${minutesLeft >= 60 ? `${Math.floor(minutesLeft / 60)} h ${minutesLeft % 60} min` : `${minutesLeft} min`} left` : ''}</span>
+            {searchNav ? (
+              <span className="grow row" style={{ justifyContent: 'center', gap: 6 }}>
+                <button className="icon-btn sm" style={btn} aria-label="Previous match" disabled={searchNav.index === 0} onClick={() => goToHit(searchNav.hits[searchNav.index - 1]!, searchNav.index - 1, searchNav.hits)}><Icon name="up" size={14} /></button>
+                <span style={{ whiteSpace: 'nowrap' }}>{mobile ? '' : 'Match '}{searchNav.index + 1} of {searchNav.hits.length}</span>
+                <button className="icon-btn sm" style={btn} aria-label="Next match" disabled={searchNav.index >= searchNav.hits.length - 1} onClick={() => goToHit(searchNav.hits[searchNav.index + 1]!, searchNav.index + 1, searchNav.hits)}><Icon name="down" size={14} /></button>
+                <button className="icon-btn sm" style={btn} aria-label="Close search" onClick={() => { setSearchNav(null); epub.current?.showHit(null); }}><Icon name="close" size={14} /></button>
+              </span>
+            ) : <span className="grow" style={{ textAlign: 'center' }}>{mobile ? '' : 'Long-press a word to look it up · select text to highlight'}</span>}
+            <span style={{ whiteSpace: 'nowrap' }}>{Math.round((percent ?? 0) * 100)}%{!(searchNav && mobile) && minutesLeft !== null && minutesLeft > 0 ? ` · ${minutesLeft >= 60 ? `${Math.floor(minutesLeft / 60)} h ${minutesLeft % 60} min` : `${minutesLeft} min`} left` : ''}</span>
             <button className="icon-btn sm" style={btn} aria-label="Next page" onClick={() => epub.current?.next()}><Icon name="next" size={16} /></button>
           </>
         ) : (
@@ -197,8 +274,33 @@ export default function ReaderPage() {
 
       {lookup && settings.data && (
         <Lookup word={lookup.hit.word} sentence={lookup.hit.sentence} language={language} bookId={id} translateInto={settings.data.translateInto}
-          anchor={lookup.rect} mobile={mobile} onClose={() => { setLookup(null); epub.current?.clearSelection(); }} />
+          anchor={lookup.rect} mobile={mobile} onClose={() => { setLookup(null); epub.current?.clearSelection(); }}
+          onHighlight={isEpub && (lookup.hit.sentenceCfi || lookup.hit.cfi) ? () => {
+            const hit = lookup.hit;
+            setLookup(null);
+            epub.current?.clearSelection();
+            addHighlight.mutate({ cfi: (hit.sentenceCfi ?? hit.cfi)!, text: hit.sentenceCfi && hit.sentence ? hit.sentence : hit.word, color: 'marigold' }, { onSuccess: () => toast('Highlighted') });
+          } : undefined} />
       )}
+      {selection && !lookup && (
+        <SelectionMenu anchor={selection.rect} mobile={mobile} text={selection.text} canLookUp={selection.text.split(' ').length <= 3}
+          onHighlight={(c) => void highlightSelection(c)}
+          onNote={() => void highlightSelection('marigold', true)}
+          onLookUp={() => {
+            const sel = selection;
+            setSelection(null);
+            setLookup({ hit: { word: sel.text, sentence: null, range: document.createRange(), sentenceRange: null, cfi: sel.cfi, sentenceCfi: null }, rect: sel.rect });
+          }}
+          onCopy={() => { void navigator.clipboard?.writeText(selection.text).then(() => toast('Copied')); setSelection(null); epub.current?.clearSelection(); }} />
+      )}
+      {editing && editingHighlight && (
+        <HighlightEditor highlight={editingHighlight} anchor={editing.rect} mobile={mobile} autoFocus={editing.autoFocus}
+          onChange={(patch) => updateHighlight.mutate({ hid: editingHighlight.id, patch })}
+          onDelete={() => { deleteHighlight.mutate(editingHighlight.id); setEditing(null); }}
+          onClose={() => setEditing(null)} />
+      )}
+      {panel === 'search' && mobile && <Dialog title="Search in book" onClose={() => setPanel(null)}>{searchPanel}</Dialog>}
+      {panel === 'notes' && mobile && <Dialog title="Highlights & notes" onClose={() => setPanel(null)}>{notesPanel}</Dialog>}
       {panel === 'format' && mobile && <Dialog title="Formatting" onClose={() => setPanel(null)}>{formatting}</Dialog>}
       {panel === 'toc' && mobile && <Dialog title="Contents" onClose={() => setPanel(null)}><TocList toc={toc} onGo={(href) => { epub.current?.goTo(href); setPanel(null); }} /></Dialog>}
     </div>

@@ -37,7 +37,7 @@ export function Shell() {
           <NavLink to="/" end><Icon name="library" /> All books</NavLink>
           <NavLink to="/reading"><Icon name="reading" /> Continue reading</NavLink>
           <NavLink to="/upload"><Icon name="upload" /> Upload</NavLink>
-          <NavLink to="/words"><Icon name="list" /> Word list</NavLink>
+          <NavLink to="/words"><Icon name="highlight" /> Highlights & words</NavLink>
         </div>
         <div className="nav">
           <div className="row" style={{ justifyContent: 'space-between', padding: '0 12px 6px' }}>

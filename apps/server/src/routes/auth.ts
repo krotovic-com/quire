@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { AppContext } from '../context.js';
 import { requireUser, SESSION_COOKIE, setSessionCookie } from '../lib/auth.js';
 import { HttpError } from '../lib/errors.js';
-import { changePassword, checkLogin, createSession, createUser, deleteSession, userCount } from '../services/users.js';
+import { changePassword, checkLogin, createSession, createUser, deleteSession, listSessions, revokeOtherSessions, revokeSession, userCount } from '../services/users.js';
+import { notFound } from '../lib/errors.js';
 import { acceptInvite, createLibrary, inviteInfo } from '../services/libraries.js';
 import { availableEngines } from '../services/lookup.js';
 import type { ServerInfo } from '@quire/shared';
@@ -32,7 +33,7 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
     const user = await createUser(ctx.db, body);
     createLibrary(ctx.db, user.id, 'My books');
     if (body.invite) acceptInvite(ctx.db, user.id, body.invite);
-    const s = createSession(ctx.db, user.id);
+    const s = createSession(ctx.db, user.id, req.headers['user-agent'] ?? null);
     setSessionCookie(reply, s.id, s.expiresAt, ctx.config.secureCookies);
     return user;
   });
@@ -41,7 +42,7 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
     const body = z.object({ login: z.string(), password: z.string() }).parse(req.body);
     const user = await checkLogin(ctx.db, body.login, body.password);
     if (!user) throw new HttpError(401, 'Wrong username or password.');
-    const s = createSession(ctx.db, user.id);
+    const s = createSession(ctx.db, user.id, req.headers['user-agent'] ?? null);
     setSessionCookie(reply, s.id, s.expiresAt, ctx.config.secureCookies);
     return user;
   });
@@ -60,4 +61,11 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
     await changePassword(ctx.db, u.id, body.current, body.next);
     return { ok: true };
   });
+
+  app.get('/api/sessions', async (req) => listSessions(ctx.db, requireUser(req).id, req.sessionId));
+  app.delete<{ Params: { id: string } }>('/api/sessions/:id', async (req) => {
+    if (!revokeSession(ctx.db, requireUser(req).id, req.params.id)) throw notFound();
+    return { ok: true };
+  });
+  app.post('/api/sessions/revoke-others', async (req) => ({ revoked: revokeOtherSessions(ctx.db, requireUser(req).id, req.sessionId) }));
 }

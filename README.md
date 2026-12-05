@@ -18,6 +18,10 @@ Quire is a PWA (installable on desktop and phones) with a TypeScript backend and
 - **EPUB reader** with account-level formatting presets (theme, font, size, spacing, measure) that you reuse across books, plus per-book overrides.
 - **Comic reader** with fit-width / fit-page and swipe.
 - **Long-press a word** for a dictionary definition (Wiktionary) or a translation with sentence context. The translate-into language is set in Settings and defaults to Czech. Looked-up words are saved to a word list.
+- **Highlights and notes.** Select text (or long-press a word and choose Highlight) to mark it in one of four colours and add a note. Browse them per book or across your library, jump back into the text, and export a book's highlights as Markdown. Private to you, even in shared libraries.
+- **Search inside a book**, with results grouped by chapter and previous/next between matches.
+- **Offline dictionaries.** An admin can install Wiktionary packs per language (downloaded from kaikki.org or uploaded as JSONL). Look-ups then come from the server's own copy, with pronunciation.
+- **Keep books offline** on a device (EPUBs, PDFs and comic pages), and see storage use and signed-in devices in Settings, with sign-out for other devices.
 - **Settings** for profile, presets, metadata source order, dictionary and translation engine, and libraries.
 
 ## Run with Docker
@@ -49,6 +53,7 @@ Behind HTTPS (a reverse proxy), leave `QUIRE_SECURE_COOKIES` unset or set it to 
 | `COMICVINE_API_KEY` | | ComicVine lookups for comics |
 | `METRON_USERNAME`, `METRON_PASSWORD` | | Metron lookups for comics |
 | `DEEPL_API_KEY` | | DeepL translation |
+| `QUIRE_DICT_PACK_URL` | kaikki.org per-language extract | Where offline dictionary packs are downloaded from. `{Language}` (English name) and `{code}` are replaced. Set to `off` to allow uploads only |
 | `LIBRETRANSLATE_URL`, `LIBRETRANSLATE_API_KEY` | | LibreTranslate translation |
 
 Providers without a key are skipped, and Settings shows which ones are available.

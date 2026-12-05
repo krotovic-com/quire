@@ -14,9 +14,11 @@ interface Props {
   anchor: DOMRect | null;
   mobile: boolean;
   onClose(): void;
+  /** Highlight the sentence around the word. */
+  onHighlight?: () => void;
 }
 
-export function Lookup({ word, sentence, language, bookId, translateInto, anchor, mobile, onClose }: Props) {
+export function Lookup({ word, sentence, language, bookId, translateInto, anchor, mobile, onClose, onHighlight }: Props) {
   const toast = useToast();
   const q = useQuery({ queryKey: ['lookup', language, word, sentence], queryFn: () => api.lookup(word, sentence, language), staleTime: Infinity, retry: false });
   const [tab, setTab] = useState<'dictionary' | 'translation' | null>(null);
@@ -53,7 +55,7 @@ export function Lookup({ word, sentence, language, bookId, translateInto, anchor
         <div className="row" style={{ alignItems: 'flex-start' }}>
           <div className="grow">
             <div style={{ fontFamily: 'var(--font-read)', fontSize: 22, fontWeight: 600 }}>{q.data?.word ?? word}</div>
-            <div className="xs muted">{languageName(language)}{q.data?.dictionary?.senses[0] ? ` · ${q.data.dictionary.senses[0].partOfSpeech.toLowerCase()}` : ''}</div>
+            <div className="xs muted">{q.data?.dictionary?.pronunciation ? `${q.data.dictionary.pronunciation} · ` : ''}{languageName(language)}{q.data?.dictionary?.senses[0] ? ` · ${q.data.dictionary.senses[0].partOfSpeech.toLowerCase()}` : ''}</div>
           </div>
           <button className="icon-btn sm" style={{ background: 'var(--paper)', border: 0 }} aria-label="Close" onClick={onClose}><Icon name="close" size={14} /></button>
         </div>
@@ -95,6 +97,7 @@ export function Lookup({ word, sentence, language, bookId, translateInto, anchor
           ) : <div className="small muted">No translation available. Check the translation engine in Settings.</div>
         )}
         <div className="row wrap" style={{ gap: 6 }}>
+          {onHighlight && <button className="btn sm" onClick={onHighlight}><Icon name="highlight" size={14} /> Highlight</button>}
           <button className="btn sm" onClick={() => void save()}><Icon name="bookmark" size={14} /> Save to word list</button>
           <button className="btn sm" onClick={() => void navigator.clipboard?.writeText(word).then(() => toast('Copied'))}>Copy</button>
         </div>

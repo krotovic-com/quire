@@ -1,4 +1,5 @@
 import type {
+  DictPack, DictPacksInfo, Highlight, HighlightColor, HighlightWithBook, SessionInfo, StorageInfo,
   Book, BookMetadata, Library, LibraryInvite, LibraryMember, LibraryRole, LookupResult, Preset, PresetSettings, ServerInfo, UploadJob, User, UserSettings,
 } from '@quire/shared';
 
@@ -94,7 +95,26 @@ export const api = {
   words: () => req<WordEntry[]>('GET', '/api/words'),
   saveWord: (w: Omit<WordEntry, 'id' | 'createdAt'>) => req<{ id: string }>('POST', '/api/words', w),
   deleteWord: (id: string) => req('DELETE', `/api/words/${id}`),
+
+  highlights: (bookId: string) => req<Highlight[]>('GET', `/api/books/${bookId}/highlights`),
+  allHighlights: () => req<HighlightWithBook[]>('GET', '/api/highlights'),
+  addHighlight: (bookId: string, h: { cfi: string; text: string; color: HighlightColor; note?: string | null; chapter?: string | null; percent?: number | null }) =>
+    req<Highlight>('POST', `/api/books/${bookId}/highlights`, h),
+  updateHighlight: (id: string, patch: { color?: HighlightColor; note?: string | null }) => req<Highlight>('PATCH', `/api/highlights/${id}`, patch),
+  deleteHighlight: (id: string) => req('DELETE', `/api/highlights/${id}`),
+
+  sessions: () => req<SessionInfo[]>('GET', '/api/sessions'),
+  revokeSession: (id: string) => req('DELETE', `/api/sessions/${id}`),
+  revokeOtherSessions: () => req<{ revoked: number }>('POST', '/api/sessions/revoke-others'),
+  storage: () => req<StorageInfo>('GET', '/api/storage'),
+
+  dictionaries: () => req<DictPacksInfo>('GET', '/api/dictionaries'),
+  downloadDictionary: (lang: string, url?: string) => req<DictPack[]>('POST', `/api/dictionaries/${lang}/download`, url ? { url } : {}),
+  uploadDictionary: (lang: string, file: File) => { const f = new FormData(); f.append('pack', file, file.name); return req<DictPack[]>('POST', `/api/dictionaries/${lang}/upload`, f); },
+  removeDictionary: (lang: string) => req<DictPack[]>('DELETE', `/api/dictionaries/${lang}`),
 };
+
+export const highlightsExportUrl = (bookId: string) => `/api/books/${bookId}/highlights.md`;
 
 export const coverUrl = (b: Pick<Book, 'id' | 'coverVersion'>, thumb = false) => `/api/books/${b.id}/cover?v=${b.coverVersion}${thumb ? '&thumb=1' : ''}`;
 export const fileUrl = (id: string, download = false) => `/api/books/${id}/file${download ? '?download=1' : ''}`;

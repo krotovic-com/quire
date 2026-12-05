@@ -145,7 +145,7 @@ export interface DictionarySense {
 export interface LookupResult {
   word: string;
   language: string;
-  dictionary: { senses: DictionarySense[]; source: string } | null;
+  dictionary: { senses: DictionarySense[]; source: string; pronunciation?: string | null } | null;
   translation: { text: string; inContext: string | null; source: string } | null;
   defaultTab: 'dictionary' | 'translation';
 }
@@ -156,3 +156,42 @@ export interface ServerInfo {
   providers: Record<ProviderId, boolean>;
   translationEngines: Record<TranslationEngine, boolean>;
 }
+
+export type HighlightColor = 'marigold' | 'indigo' | 'green' | 'rose';
+export const HIGHLIGHT_COLORS: Record<HighlightColor, { label: string; fill: string; swatch: string }> = {
+  marigold: { label: 'Marigold', fill: '#F2A93B', swatch: '#F2A93B' },
+  indigo: { label: 'Indigo', fill: '#6366F1', swatch: '#4338CA' },
+  green: { label: 'Green', fill: '#34D399', swatch: '#10B981' },
+  rose: { label: 'Rose', fill: '#FB7185', swatch: '#E11D48' },
+};
+
+export interface Highlight {
+  id: string;
+  bookId: string;
+  cfi: string;
+  text: string;
+  color: HighlightColor;
+  note: string | null;
+  chapter: string | null;
+  percent: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HighlightWithBook extends Highlight {
+  bookTitle: string | null;
+  bookAuthors: string[];
+}
+
+export interface SessionInfo { id: string; userAgent: string | null; createdAt: string; lastSeenAt: string | null; current: boolean }
+
+export interface StorageInfo {
+  libraries: { id: string; name: string; color: string; books: number; bytes: number }[];
+  addedByYou: { books: number; bytes: number };
+  /** Whole server, admins only. */
+  server: { books: number; bytes: number; diskFree: number | null; diskTotal: number | null; dictionaryEntries: number } | null;
+}
+
+export type DictPackStatus = 'installing' | 'ready' | 'failed';
+export interface DictPack { language: string; status: DictPackStatus; entries: number; source: string; message: string; updatedAt: string }
+export interface DictPacksInfo { packs: DictPack[]; canManage: boolean; downloadTemplate: string | null }
