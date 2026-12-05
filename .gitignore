@@ -1,0 +1,10 @@
+node_modules
+dist
+data
+*.log
+.env
+coverage
+apps/web/public/fonts
+playwright-report
+test-results
+.local-ca.crt

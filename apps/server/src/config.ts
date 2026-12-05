@@ -1,0 +1,53 @@
+import path from 'node:path';
+
+export interface Config {
+  port: number;
+  host: string;
+  dataDir: string;
+  /** Allow anyone to register. The very first account can always register and becomes admin. */
+  openRegistration: boolean;
+  secureCookies: boolean;
+  maxUploadBytes: number;
+  webDist: string | null;
+  anthropicModel: string;
+  keys: {
+    anthropic: boolean;
+    googleBooks: string | undefined;
+    comicVine: string | undefined;
+    metronUser: string | undefined;
+    metronPassword: string | undefined;
+    deepl: string | undefined;
+    libreTranslateUrl: string | undefined;
+    libreTranslateKey: string | undefined;
+  };
+  /** Disable outbound calls (tests). */
+  offline: boolean;
+}
+
+const bool = (v: string | undefined, d: boolean) => (v === undefined ? d : ['1', 'true', 'yes', 'on'].includes(v.toLowerCase()));
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Partial<Config> = {}): Config {
+  const dataDir = path.resolve(env.QUIRE_DATA_DIR ?? './data');
+  return {
+    port: Number(env.PORT ?? 3000),
+    host: env.HOST ?? '0.0.0.0',
+    dataDir,
+    openRegistration: bool(env.QUIRE_OPEN_REGISTRATION, false),
+    secureCookies: bool(env.QUIRE_SECURE_COOKIES, env.NODE_ENV === 'production'),
+    maxUploadBytes: Number(env.QUIRE_MAX_UPLOAD_MB ?? 2048) * 1024 * 1024,
+    webDist: env.QUIRE_WEB_DIST ?? null,
+    anthropicModel: env.QUIRE_AI_MODEL ?? 'claude-opus-5-5',
+    keys: {
+      anthropic: Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
+      googleBooks: env.GOOGLE_BOOKS_API_KEY,
+      comicVine: env.COMICVINE_API_KEY,
+      metronUser: env.METRON_USERNAME,
+      metronPassword: env.METRON_PASSWORD,
+      deepl: env.DEEPL_API_KEY,
+      libreTranslateUrl: env.LIBRETRANSLATE_URL,
+      libreTranslateKey: env.LIBRETRANSLATE_API_KEY,
+    },
+    offline: bool(env.QUIRE_OFFLINE, false),
+    ...overrides,
+  };
+}

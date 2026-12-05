@@ -1,0 +1,79 @@
+# Quire
+
+A self-hosted ebook and comic library you can share, with a reader that remembers how you like to read.
+
+Quire is a PWA (installable on desktop and phones) with a TypeScript backend and frontend.
+
+## Features
+
+- **Shared libraries.** Invite people as *Owner*, *Can edit* or *Can read*. Reading progress, word lists and formatting presets stay private to each person.
+- **Upload queue.** Drop EPUB, PDF, CBZ or CBR files. Each one goes through a match queue that shows what was found and where.
+- **Metadata pipeline** with a source badge on every field:
+  1. the file itself (EPUB OPF, ComicInfo.xml)
+  2. Open Library
+  3. Google Books
+  4. ComicVine / Metron for comics
+  5. AI fallback (Claude), flagged *needs review*
+- **Book language** from the EPUB, or detected from the text when it's missing.
+- **EPUB reader** with account-level formatting presets (theme, font, size, spacing, measure) that you reuse across books, plus per-book overrides.
+- **Comic reader** with fit-width / fit-page and swipe.
+- **Long-press a word** for a dictionary definition (Wiktionary) or a translation with sentence context. The translate-into language is set in Settings and defaults to Czech. Looked-up words are saved to a word list.
+- **Settings** for profile, presets, metadata source order, dictionary and translation engine, and libraries.
+
+## Run with Docker
+
+Images are published to GitHub Container Registry on every push to `main` and on `v*` tags.
+
+```sh
+docker run -d --name quire -p 3000:3000 -v quire-data:/data \
+  -e QUIRE_SECURE_COOKIES=false \
+  ghcr.io/krotovic-com/quire:latest
+```
+
+Or use the included `docker-compose.yml`. Open http://localhost:3000. The first account you create becomes the admin.
+
+Behind HTTPS (a reverse proxy), leave `QUIRE_SECURE_COOKIES` unset or set it to `true`.
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT`, `HOST` | `3000`, `0.0.0.0` | Where the server listens |
+| `QUIRE_DATA_DIR` | `./data` (`/data` in Docker) | Database, book files and covers |
+| `QUIRE_OPEN_REGISTRATION` | `false` | Let anyone register. Otherwise people join via invite links |
+| `QUIRE_SECURE_COOKIES` | `true` in production | Set `false` when serving plain HTTP on a LAN |
+| `QUIRE_MAX_UPLOAD_MB` | `2048` | Upload size limit |
+| `ANTHROPIC_API_KEY` | | Enables the AI metadata fallback, AI definitions and AI translation |
+| `QUIRE_AI_MODEL` | `claude-opus-5-5` | Claude model used for AI features |
+| `GOOGLE_BOOKS_API_KEY` | | Google Books lookups (works without a key at a low rate limit) |
+| `COMICVINE_API_KEY` | | ComicVine lookups for comics |
+| `METRON_USERNAME`, `METRON_PASSWORD` | | Metron lookups for comics |
+| `DEEPL_API_KEY` | | DeepL translation |
+| `LIBRETRANSLATE_URL`, `LIBRETRANSLATE_API_KEY` | | LibreTranslate translation |
+
+Providers without a key are skipped, and Settings shows which ones are available.
+
+## Development
+
+Requires Node 22 and pnpm 10 (`corepack enable`).
+
+```sh
+pnpm install
+pnpm dev          # server on :3000 (tsx watch) + Vite on :5173 with /api proxied
+pnpm typecheck
+pnpm test
+pnpm build && pnpm start
+```
+
+Layout:
+
+- `packages/shared`: types, presets and language helpers used by both sides
+- `apps/server`: Fastify 5 + SQLite (better-sqlite3), upload queue, metadata pipeline, lookups
+- `apps/web`: React 19 + Vite PWA, epub.js reader
+
+`pnpm --filter @quire/server samples` writes a few sample books for manual testing.
+
+## CI
+
+- **CI** (`.github/workflows/ci.yml`) runs typecheck, tests and build on pull requests.
+- **Docker image** (`.github/workflows/docker.yml`) builds and pushes `ghcr.io/krotovic-com/quire` on pushes to `main` and `v*` tags (`latest`, short SHA, and semver tags).

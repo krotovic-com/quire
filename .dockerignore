@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+data
+.git
+.github
+.env
+*.md
+apps/web/public/fonts
+**/test-results
+.local-ca.crt

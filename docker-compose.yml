@@ -1,0 +1,19 @@
+services:
+  quire:
+    image: ghcr.io/krotovic-com/quire:latest
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - quire-data:/data
+    environment:
+      # Set to "true" when served over HTTPS (e.g. behind a reverse proxy)
+      QUIRE_SECURE_COOKIES: "false"
+      # Optional integrations, see README
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GOOGLE_BOOKS_API_KEY: ${GOOGLE_BOOKS_API_KEY:-}
+      COMICVINE_API_KEY: ${COMICVINE_API_KEY:-}
+      DEEPL_API_KEY: ${DEEPL_API_KEY:-}
+
+volumes:
+  quire-data:

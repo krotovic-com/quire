@@ -1,0 +1,14 @@
+import type { Config } from './config.js';
+import type { DB } from './db/index.js';
+import type { Storage } from './lib/storage.js';
+import type { AiClient } from './metadata/ai.js';
+
+export type FetchFn = typeof fetch;
+
+export interface AppContext {
+  db: DB;
+  config: Config;
+  storage: Storage;
+  fetch: FetchFn;
+  ai: AiClient | null;
+}

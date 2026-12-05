@@ -1,0 +1,93 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Fastify, { type FastifyInstance } from 'fastify';
+import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import { ZodError } from 'zod';
+import type { Config } from './config.js';
+import type { AppContext, FetchFn } from './context.js';
+import { openDb } from './db/index.js';
+import { HttpError } from './lib/errors.js';
+import { Storage } from './lib/storage.js';
+import { SESSION_COOKIE } from './lib/auth.js';
+import { userForSession } from './services/users.js';
+import { AnthropicAi, type AiClient } from './metadata/ai.js';
+import { JobQueue } from './metadata/pipeline.js';
+import { authRoutes } from './routes/auth.js';
+import { libraryRoutes } from './routes/libraries.js';
+import { bookRoutes } from './routes/books.js';
+import { uploadRoutes } from './routes/uploads.js';
+import { meRoutes } from './routes/me.js';
+
+export interface BuildOptions {
+  config: Config;
+  fetch?: FetchFn;
+  ai?: AiClient | null;
+  logger?: boolean;
+}
+
+export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstance; ctx: AppContext; queue: JobQueue }> {
+  const { config } = opts;
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  const db = openDb(path.join(config.dataDir, 'quire.db'));
+  const ctx: AppContext = {
+    db,
+    config,
+    storage: new Storage(config.dataDir),
+    fetch: opts.fetch ?? fetch,
+    ai: opts.ai !== undefined ? opts.ai : config.keys.anthropic ? new AnthropicAi(config.anthropicModel) : null,
+  };
+  const queue = new JobQueue(ctx);
+
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024, trustProxy: true });
+  await app.register(cookie);
+  await app.register(multipart, { limits: { fileSize: config.maxUploadBytes, files: 200 } });
+  await app.register(rateLimit, { global: false });
+
+  app.decorateRequest('user', null);
+  app.decorateRequest('sessionId', null);
+  app.addHook('onRequest', async (req) => {
+    const sid = req.cookies[SESSION_COOKIE];
+    if (sid) {
+      req.user = userForSession(db, sid);
+      req.sessionId = req.user ? sid : null;
+    }
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+    if (err instanceof ZodError) return reply.code(400).send({ error: err.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ') });
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status < 500) return reply.code(status).send({ error: (err as Error).message });
+    req.log.error(err);
+    return reply.code(500).send({ error: 'Something went wrong on the server.' });
+  });
+
+  authRoutes(app, ctx);
+  libraryRoutes(app, ctx);
+  bookRoutes(app, ctx);
+  uploadRoutes(app, ctx, queue);
+  meRoutes(app, ctx);
+  app.get('/api/health', async () => ({ ok: true }));
+
+  if (config.webDist && fs.existsSync(config.webDist)) {
+    await app.register(fastifyStatic, {
+      root: path.resolve(config.webDist),
+      setHeaders: (res, file) => {
+        // Hashed assets never change; everything else must revalidate so app updates arrive.
+        res.header('Cache-Control', /[\\/]assets[\\/]/.test(file) ? 'public, max-age=31536000, immutable' : 'no-cache');
+      },
+    });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.url.startsWith('/api/') || /\.[a-z0-9]+(\?|$)/i.test(req.url)) return reply.code(404).send({ error: 'Not found' });
+      return reply.header('Cache-Control', 'no-cache').sendFile('index.html');
+    });
+  } else {
+    app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: 'Not found' }));
+  }
+
+  app.addHook('onClose', async () => db.close());
+  return { app, ctx, queue };
+}
