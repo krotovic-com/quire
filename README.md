@@ -38,12 +38,15 @@ Or use the included `docker-compose.yml`. Open http://localhost:3000. The first 
 
 Behind HTTPS (a reverse proxy), leave `QUIRE_SECURE_COOKIES` unset or set it to `true`.
 
+`/data` can be a named volume or a host folder (`-v /path/on/host:/data`). It may start empty: on first start Quire creates the folder, the SQLite database and its tables. The container starts as root only long enough to give `/data` to the user it runs as (`PUID`/`PGID`, default `1000:1000`), then drops to that user. On a NAS, set `PUID`/`PGID` to the owner of your share. If you run it with `--user`, that user must already be able to write to `/data`.
+
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT`, `HOST` | `3000`, `0.0.0.0` | Where the server listens |
-| `QUIRE_DATA_DIR` | `./data` (`/data` in Docker) | Database, book files and covers |
+| `QUIRE_DATA_DIR` | `./data` (`/data` in Docker) | Database, book files and covers. Created on first start |
+| `PUID`, `PGID` | `1000` | Docker only: the user and group that own `/data` and run the server |
 | `QUIRE_OPEN_REGISTRATION` | `false` | Let anyone register. Otherwise people join via invite links |
 | `QUIRE_SECURE_COOKIES` | `true` in production | Set `false` when serving plain HTTP on a LAN |
 | `QUIRE_MAX_UPLOAD_MB` | `2048` | Upload size limit |

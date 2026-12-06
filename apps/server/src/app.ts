@@ -30,9 +30,24 @@ export interface BuildOptions {
   logger?: boolean;
 }
 
+/** Create the data directory if needed and fail with an actionable message when it can't be written. */
+export function ensureWritableDataDir(dir: string) {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK);
+  } catch (err) {
+    const uid = typeof process.getuid === 'function' ? ` (uid ${process.getuid()})` : '';
+    throw new Error(
+      `Quire can't write to its data directory ${dir}${uid}: ${(err as Error).message}. ` +
+        'Give this user write access to the directory, or in Docker start the container as root (the default) so it can fix the owner itself, or set PUID/PGID.',
+      { cause: err },
+    );
+  }
+}
+
 export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstance; ctx: AppContext; queue: JobQueue }> {
   const { config } = opts;
-  fs.mkdirSync(config.dataDir, { recursive: true });
+  ensureWritableDataDir(config.dataDir);
   const db = openDb(path.join(config.dataDir, 'quire.db'));
   const ctx: AppContext = {
     db,

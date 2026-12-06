@@ -31,10 +31,13 @@ ENV NODE_ENV=production \
 WORKDIR /app
 COPY --from=build /out/server /app/server
 COPY --from=build /out/web /app/web
+COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/quire-entrypoint
 RUN mkdir -p /data && chown node:node /data
-USER node
+# Starts as root only to fix the owner of /data, then drops to PUID:PGID (default node, 1000:1000)
+ENV PUID=1000 PGID=1000 HOME=/home/node
 VOLUME ["/data"]
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+ENTRYPOINT ["quire-entrypoint"]
 CMD ["node", "server/dist/index.js"]
