@@ -4,6 +4,8 @@ import type { Highlight, PresetSettings } from '@quire/shared';
 import { HIGHLIGHT_COLORS, THEME_COLORS } from '@quire/shared';
 import { readerCss } from './readerCss';
 import { wordAtPoint, type WordHit } from './textAt';
+import { FontReadyView } from './fontReadyView';
+import { classifyGesture, dragOffset, pageSlider, swipeDirection, zoomedIn } from './swipe';
 
 export interface EpubHandle {
   next(): void;
@@ -112,21 +114,39 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
     if (!host.current) return;
     const book = ePub(props.data);
     bookRef.current = book;
-    const rendition = book.renderTo(host.current, { width: '100%', height: '100%', flow: 'paginated', spread: 'none', allowScriptedContent: false } as never);
+    const rendition = book.renderTo(host.current, { width: '100%', height: '100%', flow: 'paginated', spread: 'none', allowScriptedContent: false, view: FontReadyView } as never);
     rendRef.current = rendition;
 
-    rendition.hooks.content.register((contents: Contents) => {
-      const doc = contents.document;
+    // Put our fonts and styles into each chapter before it is loaded, so epub.js lays it out (and sizes it) once,
+    // with the right font size and spacing, instead of re-flowing it after it is already on screen.
+    (book.spine as unknown as { hooks: { content: { register(fn: (doc: Document) => void): void } } }).hooks.content.register((doc) => {
+      const head = doc.querySelector('head') ?? doc.documentElement.insertBefore(doc.createElement('head'), doc.documentElement.firstChild);
       const link = doc.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = `${location.origin}/fonts/reader-fonts.css`;
-      doc.head.appendChild(link);
+      link.setAttribute('rel', 'stylesheet');
+      link.setAttribute('href', `${location.origin}/fonts/reader-fonts.css`);
+      head.appendChild(link);
       const style = doc.createElement('style');
-      style.id = 'quire-style';
+      style.setAttribute('id', 'quire-style');
       style.textContent = readerCss(propsRef.current.settings);
-      doc.head.appendChild(style);
-      attachGestures(contents);
+      head.appendChild(style);
     });
+    rendition.hooks.content.register((contents: Contents) => attachGestures(contents));
+
+    const slider = pageSlider(() => host.current);
+    const rtl = () => (rendition.settings as unknown as { direction?: string }).direction === 'rtl';
+    /** Swipe forward (1) or back (-1) in reading order; epub.js's next/prev already follow the book's direction. */
+    const swipeTurn = (dir: -1 | 1) => {
+      const width = host.current?.parentElement?.clientWidth ?? 0;
+      const before = (rendition.location as Location | undefined)?.start?.cfi;
+      void slider.turn((rtl() ? -dir : dir) as -1 | 1, width, async () => {
+        await (dir > 0 ? rendition.next() : rendition.prev());
+        return (rendition.location as Location | undefined)?.start?.cfi !== before;
+      });
+    };
+    const canTurn = (dir: -1 | 1) => {
+      const l = rendition.location as Location | undefined;
+      return dir > 0 ? !l?.atEnd : !l?.atStart;
+    };
 
     const attachGestures = (contents: Contents) => {
       const doc = contents.document;
@@ -209,7 +229,7 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
         if (!s || longPressed) return;
         const dx = e.clientX - s.x;
         const dy = e.clientY - s.y;
-        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        if (e.pointerType !== 'touch' && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
           if (dx < 0) void rendition.next(); else void rendition.prev();
           return;
         }
@@ -226,6 +246,41 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
         else if (rel > 0.72) void rendition.next();
         else propsRef.current.onTapCenter();
       });
+      // Touch: the page follows the finger, then turns (or springs back) on release.
+      // screenX, not clientX: the iframe itself moves with the page, so its own coordinates would drift.
+      let swipe: { x: number; y: number; t: number; mode: 'swipe' | 'other' | null } | null = null;
+      const swipeDx = (from: { x: number }, t: Touch) => (rtl() ? from.x - t.screenX : t.screenX - from.x);
+      doc.addEventListener('touchstart', (e) => {
+        const t = e.touches[0];
+        swipe = e.touches.length === 1 && t && !zoomedIn() ? { x: t.screenX, y: t.screenY, t: Date.now(), mode: null } : null;
+      }, { passive: true });
+      doc.addEventListener('touchmove', (e) => {
+        const t = e.touches[0];
+        if (!swipe || !t || e.touches.length > 1) { if (swipe?.mode === 'swipe') slider.reset(); swipe = null; return; }
+        const dx = t.screenX - swipe.x;
+        if (!swipe.mode) {
+          swipe.mode = classifyGesture(dx, t.screenY - swipe.y);
+          // Leave long-press look-ups and text selection to the browser.
+          if (swipe.mode === 'swipe' && (longPressed || !win.getSelection()?.isCollapsed)) swipe.mode = 'other';
+          if (swipe.mode === 'swipe') { window.clearTimeout(timer); start = null; }
+        }
+        if (swipe.mode !== 'swipe') return;
+        e.preventDefault(); // no native scrolling or back-swipe while we move the page
+        const dir = swipeDx(swipe, t) < 0 ? 1 : -1;
+        slider.drag(dragOffset(dx, canTurn(dir)));
+      }, { passive: false });
+      const endSwipe = (e: TouchEvent) => {
+        const s = swipe;
+        swipe = null;
+        if (s?.mode !== 'swipe') return;
+        const t = e.changedTouches[0];
+        if (!t || e.type === 'touchcancel') { slider.reset(); return; }
+        const width = host.current?.parentElement?.clientWidth ?? win.innerWidth;
+        const dir = swipeDirection(swipeDx(s, t), Date.now() - s.t, width);
+        if (dir && canTurn(dir)) swipeTurn(dir); else slider.reset();
+      };
+      doc.addEventListener('touchend', endSwipe);
+      doc.addEventListener('touchcancel', endSwipe);
       doc.addEventListener('contextmenu', (e) => { if (longPressed) e.preventDefault(); });
       doc.addEventListener('dblclick', (e) => { lookupAt(e.clientX, e.clientY); });
       doc.addEventListener('keydown', (e) => {
