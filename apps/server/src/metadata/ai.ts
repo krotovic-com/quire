@@ -4,7 +4,10 @@ import { z } from 'zod';
 import { languageName, normalizeLanguage, type BookKind, type BookMetadata, type DictionarySense } from '@quire/shared';
 
 export interface AiClient {
-  suggestMetadata(input: { fileName: string; kind: BookKind; sampleText: string; coverJpeg?: Buffer | null; known: BookMetadata }): Promise<BookMetadata | null>;
+  /** `outputLanguage` (ISO 639-1) is the language the description and subjects are written in; English when absent. */
+  suggestMetadata(input: { fileName: string; kind: BookKind; sampleText: string; coverJpeg?: Buffer | null; known: BookMetadata; outputLanguage?: string }): Promise<BookMetadata | null>;
+  /** Rewrite a description and subject tags into `to`. Returns null when the request fails. */
+  localizeMetadata(input: { description?: string; subjects?: string[]; to: string }): Promise<{ description?: string; subjects?: string[] } | null>;
   translate(input: { word: string; sentence: string | null; from: string; to: string }): Promise<{ text: string; inContext: string | null } | null>;
   define(input: { word: string; sentence: string | null; language: string }): Promise<DictionarySense[] | null>;
 }
@@ -16,8 +19,13 @@ const metadataSchema = z.object({
   seriesIndex: z.string().nullable(),
   publishedYear: z.string().nullable(),
   language: z.string().nullable().describe('ISO 639-1 code of the main text'),
-  description: z.string().nullable().describe('2-4 sentence neutral description, no spoilers'),
-  subjects: z.array(z.string()).describe('up to 5 short genre/subject tags'),
+  description: z.string().nullable().describe('2-4 sentence neutral description, no spoilers, in the requested output language'),
+  subjects: z.array(z.string()).describe('up to 5 short genre/subject tags, in the requested output language'),
+});
+
+const localizeSchema = z.object({
+  description: z.string().nullable(),
+  subjects: z.array(z.string()),
 });
 
 const translationSchema = z.object({
@@ -56,7 +64,8 @@ export class AnthropicAi implements AiClient {
     }
   }
 
-  async suggestMetadata(input: { fileName: string; kind: BookKind; sampleText: string; coverJpeg?: Buffer | null; known: BookMetadata }) {
+  async suggestMetadata(input: { fileName: string; kind: BookKind; sampleText: string; coverJpeg?: Buffer | null; known: BookMetadata; outputLanguage?: string }) {
+    const outLang = languageName(input.outputLanguage ?? 'en');
     const content: Anthropic.Beta.BetaContentBlockParam[] = [];
     if (input.coverJpeg) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: input.coverJpeg.toString('base64') } });
     content.push({
@@ -65,7 +74,9 @@ export class AnthropicAi implements AiClient {
         (input.sampleText ? `First pages of the text:\n<text>\n${input.sampleText.slice(0, 10000)}\n</text>` : 'No text was extractable; use the cover image and file name.'),
     });
     const out = await this.parse(metadataSchema,
-      'You identify books and comics for a personal library catalogue. Fill the fields only from evidence in the provided material and well-known facts about the identified work. Use null when unsure; never invent ISBNs.',
+      'You identify books and comics for a personal library catalogue. Fill the fields only from evidence in the provided material and well-known facts about the identified work. Use null when unsure; never invent ISBNs. ' +
+        `Write the description and the subject tags in ${outLang}, whatever language the book is in. ` +
+        'Keep the title, author names and series name as published in this edition; do not translate them. The language field is the language of the book text, not of your answer.',
       content, 'medium');
     if (!out) return null;
     return {
@@ -78,6 +89,15 @@ export class AnthropicAi implements AiClient {
       description: out.description ?? undefined,
       subjects: out.subjects.length ? out.subjects.slice(0, 5) : undefined,
     };
+  }
+
+  async localizeMetadata(input: { description?: string; subjects?: string[]; to: string }) {
+    const out = await this.parse(localizeSchema,
+      `You localise book catalogue entries. Translate the description and the genre/subject tags into ${languageName(input.to)}. ` +
+        'Keep the meaning, names and titles; use natural, commonly used genre names in that language; drop duplicate tags. Return text that is already in that language unchanged. Use null for a missing description.',
+      [{ type: 'text', text: JSON.stringify({ description: input.description ?? null, subjects: input.subjects ?? [] }) }]);
+    if (!out) return null;
+    return { description: out.description ?? undefined, subjects: out.subjects.length ? out.subjects.slice(0, 5) : undefined };
   }
 
   async translate(input: { word: string; sentence: string | null; from: string; to: string }) {

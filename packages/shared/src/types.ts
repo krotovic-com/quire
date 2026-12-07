@@ -95,6 +95,8 @@ export interface Library {
   id: string;
   name: string;
   color: string;
+  /** ISO 639-1 code AI-written metadata (description, genres) uses; null lets it default to English. */
+  language: string | null;
   role: LibraryRole;
   bookCount: number;
   memberCount: number;

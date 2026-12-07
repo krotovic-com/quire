@@ -72,6 +72,7 @@ export function fakeFetch(routes: Routes) {
 
 export const stubAi = (overrides: Partial<AiClient> = {}): AiClient => ({
   suggestMetadata: async () => null,
+  localizeMetadata: async () => null,
   translate: async () => null,
   define: async () => null,
   ...overrides,

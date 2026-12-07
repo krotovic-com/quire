@@ -196,6 +196,58 @@ describe('upload and metadata pipeline', () => {
     expect((await a.get('/api/books?language=en')).body.total).toBe(0);
   });
 
+  it('writes AI metadata in the library language and localises catalogue text', async () => {
+    let suggestArgs: { outputLanguage?: string } | null = null;
+    const localizeCalls: { description?: string; subjects?: string[]; to: string }[] = [];
+    env = await setup({
+      routes: {
+        'openlibrary.org/search.json': { docs: [{ key: '/works/OL1W', title: 'Moby Dick', author_name: ['Herman Melville'], first_publish_year: 1851, subject: ['Whaling', 'Sea stories'] }] },
+        'openlibrary.org/works/OL1W.json': { description: 'The narrative of Ishmael, a sailor who joins the whaling ship Pequod and its captain Ahab, obsessed with hunting the white whale.' },
+      },
+      ai: stubAi({
+        suggestMetadata: async (i) => { suggestArgs = i; return { title: 'Máj', authors: ['Karel Hynek Mácha'], description: 'Lyricko-epická báseň o lásce a smrti.', subjects: ['poezie'] }; },
+        localizeMetadata: async (i) => { localizeCalls.push(i); return { description: 'Vyprávění Izmaela, námořníka na velrybářské lodi Pequod.', subjects: ['Velrybářství', 'Námořní příběhy'] }; },
+      }),
+    });
+    const a = new Client(env.app);
+    await signup(a, 'lukas');
+    const lib = (await a.get('/api/libraries')).body[0];
+    expect(lib.language).toBeNull();
+    expect((await a.patch(`/api/libraries/${lib.id}`, { language: 'xx' })).status).toBe(400);
+    const updated = (await a.patch(`/api/libraries/${lib.id}`, { language: 'cs' })).body;
+    expect(updated.language).toBe('cs');
+
+    // AI fallback is asked to write in the library language
+    await a.upload(`/api/uploads?libraryId=${lib.id}`, [{ name: 'scan_0412.epub', data: await makeEpub({ body: 'Byl pozdní večer, první máj, večerní máj, byl lásky čas. Hrdliččin zval ku lásce hlas, kde borový zaváněl háj.' }) }]);
+    await env.queue.onIdle();
+    expect(suggestArgs!.outputLanguage).toBe('cs');
+    // AI text is already in Czech, so it is not sent for localising again
+    expect(localizeCalls).toHaveLength(0);
+
+    // A catalogue match in English is rewritten into Czech and marked as AI for review
+    await a.upload(`/api/uploads?libraryId=${lib.id}`, [{ name: 'moby.epub', data: await makeEpub({ title: 'Moby-Dick', author: 'Herman Melville', lang: 'en', isbn: '9780142437247' }) }]);
+    await env.queue.onIdle();
+    const job = (await a.get('/api/uploads')).body[0];
+    const book = (await a.get(`/api/books/${job.bookId}`)).body;
+    expect(localizeCalls).toEqual([{ description: expect.stringContaining('Ishmael'), subjects: ['Whaling', 'Sea stories'], to: 'cs' }]);
+    expect(book.metadata).toMatchObject({ title: 'Moby-Dick', description: expect.stringContaining('Izmaela'), subjects: ['Velrybářství', 'Námořní příběhy'] });
+    expect(book.sources).toMatchObject({ title: 'file', description: 'ai', subjects: 'ai' });
+    expect(book.needsReview.sort()).toEqual(['description', 'subjects']);
+
+    // People's edits are never rewritten on refresh
+    await a.patch(`/api/books/${book.id}`, { metadata: { description: 'Můj vlastní popis.' } });
+    localizeCalls.length = 0;
+    const refreshed = (await a.post(`/api/books/${book.id}/refresh`, {})).body;
+    expect(refreshed.metadata.description).toBe('Můj vlastní popis.');
+    expect(localizeCalls).toEqual([{ description: undefined, subjects: ['Whaling', 'Sea stories'], to: 'cs' }]);
+
+    // Clearing the language goes back to the old behaviour
+    expect((await a.patch(`/api/libraries/${lib.id}`, { language: null })).body.language).toBeNull();
+    localizeCalls.length = 0;
+    await a.post(`/api/books/${book.id}/refresh`, {});
+    expect(localizeCalls).toHaveLength(0);
+  });
+
   it('imports comics with ComicInfo and serves pages', async () => {
     env = await setup();
     const a = new Client(env.app);

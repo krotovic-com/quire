@@ -41,7 +41,7 @@ export const api = {
 
   libraries: () => req<Library[]>('GET', '/api/libraries'),
   createLibrary: (name: string) => req<Library>('POST', '/api/libraries', { name }),
-  updateLibrary: (id: string, patch: { name?: string; color?: string }) => req<Library>('PATCH', `/api/libraries/${id}`, patch),
+  updateLibrary: (id: string, patch: { name?: string; color?: string; language?: string | null }) => req<Library>('PATCH', `/api/libraries/${id}`, patch),
   deleteLibrary: (id: string) => req('DELETE', `/api/libraries/${id}`),
   members: (id: string) => req<LibraryMember[]>('GET', `/api/libraries/${id}/members`),
   addMember: (id: string, login: string, role: LibraryRole) => req<LibraryMember[]>('POST', `/api/libraries/${id}/members`, { login, role }),

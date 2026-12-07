@@ -13,12 +13,12 @@ export function libraryRoutes(app: FastifyInstance, ctx: AppContext) {
   const { db } = ctx;
   app.get('/api/libraries', async (req) => listLibraries(db, requireUser(req).id));
   app.post('/api/libraries', async (req) => {
-    const b = z.object({ name: z.string(), color: z.string().optional() }).parse(req.body);
-    return createLibrary(db, requireUser(req).id, b.name, b.color);
+    const b = z.object({ name: z.string(), color: z.string().optional(), language: z.string().nullable().optional() }).parse(req.body);
+    return createLibrary(db, requireUser(req).id, b.name, b.color, b.language);
   });
   app.get<{ Params: IdParams }>('/api/libraries/:id', async (req) => getLibrary(db, requireUser(req).id, req.params.id));
   app.patch<{ Params: IdParams }>('/api/libraries/:id', async (req) => {
-    const b = z.object({ name: z.string().optional(), color: z.string().optional() }).parse(req.body);
+    const b = z.object({ name: z.string().optional(), color: z.string().optional(), language: z.string().nullable().optional() }).parse(req.body);
     return updateLibrary(db, requireUser(req).id, req.params.id, b);
   });
   app.delete<{ Params: IdParams }>('/api/libraries/:id', async (req) => {

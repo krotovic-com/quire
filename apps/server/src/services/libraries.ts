@@ -1,4 +1,4 @@
-import type { Library, LibraryInvite, LibraryMember, LibraryRole } from '@quire/shared';
+import { LANGUAGES, normalizeLanguage, type Library, type LibraryInvite, type LibraryMember, type LibraryRole } from '@quire/shared';
 import type { DB } from '../db/index.js';
 import { newId, newToken } from '../lib/ids.js';
 import { badRequest, forbidden, HttpError, notFound } from '../lib/errors.js';
@@ -23,7 +23,7 @@ export function requireRole(db: DB, userId: string, libraryId: string, min: Libr
 
 export function listLibraries(db: DB, userId: string): Library[] {
   return db.prepare(`
-    SELECT l.id, l.name, l.color, m.role,
+    SELECT l.id, l.name, l.color, l.language, m.role,
       (SELECT COUNT(*) FROM library_books lb WHERE lb.library_id = l.id) AS bookCount,
       (SELECT COUNT(*) FROM library_members mm WHERE mm.library_id = l.id) AS memberCount
     FROM libraries l JOIN library_members m ON m.library_id = l.id AND m.user_id = ?
@@ -36,19 +36,28 @@ export function getLibrary(db: DB, userId: string, id: string): Library {
   return lib;
 }
 
-export function createLibrary(db: DB, userId: string, name: string, color?: string): Library {
+/** Validates a library language: a supported ISO 639-1 code, or null/empty to clear it. */
+function parseLibraryLanguage(input: string | null): string | null {
+  if (input === null || input.trim() === '') return null;
+  const code = normalizeLanguage(input);
+  if (!code || !LANGUAGES[code]) throw badRequest('Unsupported language.');
+  return code;
+}
+
+export function createLibrary(db: DB, userId: string, name: string, color?: string, language?: string | null): Library {
   const n = name.trim();
   if (!n || n.length > 80) throw badRequest('Library name must be 1–80 characters.');
   const id = newId();
   const count = (db.prepare('SELECT COUNT(*) AS n FROM library_members WHERE user_id = ?').get(userId) as { n: number }).n;
   db.transaction(() => {
-    db.prepare('INSERT INTO libraries (id, name, color, created_by) VALUES (?, ?, ?, ?)').run(id, n, color ?? LIBRARY_COLORS[count % LIBRARY_COLORS.length], userId);
+    db.prepare('INSERT INTO libraries (id, name, color, language, created_by) VALUES (?, ?, ?, ?, ?)')
+      .run(id, n, color ?? LIBRARY_COLORS[count % LIBRARY_COLORS.length], parseLibraryLanguage(language ?? null), userId);
     db.prepare("INSERT INTO library_members (library_id, user_id, role) VALUES (?, ?, 'owner')").run(id, userId);
   })();
   return getLibrary(db, userId, id);
 }
 
-export function updateLibrary(db: DB, userId: string, id: string, patch: { name?: string; color?: string }): Library {
+export function updateLibrary(db: DB, userId: string, id: string, patch: { name?: string; color?: string; language?: string | null }): Library {
   requireRole(db, userId, id, 'owner');
   if (patch.name !== undefined) {
     const n = patch.name.trim();
@@ -59,6 +68,7 @@ export function updateLibrary(db: DB, userId: string, id: string, patch: { name?
     if (!/^#[0-9a-fA-F]{6}$/.test(patch.color)) throw badRequest('Color must be a hex value.');
     db.prepare('UPDATE libraries SET color = ? WHERE id = ?').run(patch.color, id);
   }
+  if (patch.language !== undefined) db.prepare('UPDATE libraries SET language = ? WHERE id = ?').run(parseLibraryLanguage(patch.language), id);
   return getLibrary(db, userId, id);
 }
 
