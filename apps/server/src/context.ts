@@ -3,6 +3,7 @@ import type { DB } from './db/index.js';
 import type { Storage } from './lib/storage.js';
 import type { AiClient } from './metadata/ai.js';
 import type { DictionaryPacks } from './services/dictionaries.js';
+import type { UiTranslations } from './services/uiTranslations.js';
 
 export type FetchFn = typeof fetch;
 
@@ -14,4 +15,6 @@ export interface AppContext {
   ai: AiClient | null;
   /** Set by buildApp. */
   dict?: DictionaryPacks;
+  /** Set by buildApp. */
+  ui?: UiTranslations;
 }

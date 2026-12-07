@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { EpubCFI, type NavItem } from 'epubjs';
 import type { Highlight, HighlightColor, Preset, PresetSettings } from '@quire/shared';
-import { DEFAULT_PRESETS, THEME_COLORS, languageName } from '@quire/shared';
+import { DEFAULT_PRESETS, THEME_COLORS } from '@quire/shared';
 import { api, fileUrl } from '../lib/api';
 import { useIsMobile, usePresets, useSettings } from '../lib/hooks';
 import { Icon } from '../components/Icon';
@@ -14,6 +14,7 @@ import { ComicView, type ComicHandle } from './ComicView';
 import { Formatting } from './Formatting';
 import { Lookup } from './Lookup';
 import type { WordHit } from './textAt';
+import { displayLanguage, useI18n, useT } from '../lib/i18n';
 
 const same = (a: PresetSettings, b: PresetSettings) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -21,13 +22,14 @@ function flatToc(items: NavItem[], depth = 0): { label: string; href: string; de
   return items.flatMap((i) => [{ label: i.label.trim(), href: i.href, depth }, ...flatToc(i.subitems ?? [], depth + 1)]);
 }
 
-async function loadBookFile(id: string): Promise<ArrayBuffer> {
+async function loadBookFile(id: string, message: string): Promise<ArrayBuffer> {
   const res = await fetch(fileUrl(id), { credentials: 'same-origin' });
-  if (!res.ok) throw new Error(`Could not download the book (${res.status})`);
+  if (!res.ok) throw new Error(`${message} (${res.status})`);
   return res.arrayBuffer();
 }
 
 export default function ReaderPage() {
+  const { t: tr, lang, errorText } = useI18n();
   const { id = '' } = useParams();
   const [params] = useSearchParams();
   const jumpTo = params.get('cfi');
@@ -41,7 +43,7 @@ export default function ReaderPage() {
   const b = book.data;
   const isEpub = b?.format === 'epub';
   const isComic = b?.kind === 'comic';
-  const file = useQuery({ queryKey: ['file', id], queryFn: () => loadBookFile(id), enabled: !!isEpub, staleTime: Infinity, gcTime: 60_000 });
+  const file = useQuery({ queryKey: ['file', id], queryFn: () => loadBookFile(id, tr('reader.downloadFailed')), enabled: !!isEpub, staleTime: Infinity, gcTime: 60_000 });
   const pages = useQuery({ queryKey: ['pages', id], queryFn: () => api.pageCount(id), enabled: !!isComic });
   const highlightsQ = useQuery({ queryKey: ['highlights', id], queryFn: () => api.highlights(id), enabled: !!isEpub });
   // Reading order, by position in the book.
@@ -104,11 +106,11 @@ export default function ReaderPage() {
 
   const updatePreset = useMutation({
     mutationFn: () => api.updatePreset(activeId!, { settings: draft! }),
-    onSuccess: (p) => { void qc.invalidateQueries({ queryKey: ['presets'] }); toast(`Updated “${p.name}” for all books`); },
+    onSuccess: (p) => { void qc.invalidateQueries({ queryKey: ['presets'] }); toast(tr('reader.presetUpdated', { name: p.name })); },
   });
   const savePreset = useMutation({
     mutationFn: (name: string) => api.createPreset(name, draft!),
-    onSuccess: (p) => { void qc.invalidateQueries({ queryKey: ['presets'] }); setActiveId(p.id); toast(`Saved “${p.name}”`); },
+    onSuccess: (p) => { void qc.invalidateQueries({ queryKey: ['presets'] }); setActiveId(p.id); toast(tr('reader.presetSaved', { name: p.name })); },
   });
   const useForBook = useMutation({
     mutationFn: async () => {
@@ -116,7 +118,7 @@ export default function ReaderPage() {
       if (active && !same(active.settings, draft!)) pid = (await api.updatePreset(pid, { settings: draft! })).id;
       return api.setBookPreset(id, pid);
     },
-    onSuccess: (bk) => { qc.setQueryData(['book', id], bk); void qc.invalidateQueries({ queryKey: ['presets'] }); toast('This book will open with this preset'); },
+    onSuccess: (bk) => { qc.setQueryData(['book', id], bk); void qc.invalidateQueries({ queryKey: ['presets'] }); toast(tr('reader.presetForBook')); },
   });
 
   const chapterOf = useCallback((href: string) => {
@@ -128,19 +130,19 @@ export default function ReaderPage() {
     mutationFn: (h: { cfi: string; text: string; color: HighlightColor; note?: string | null }) =>
       api.addHighlight(id, { ...h, chapter: loc ? chapterOf(loc.href) : null, percent: epub.current?.percentOf(h.cfi) ?? loc?.percent ?? null }),
     onSuccess: (h) => setHighlights((all) => [...all, h].sort((a, b) => (a.percent ?? 2) - (b.percent ?? 2))),
-    onError: (e: Error) => toast(e.message),
+    onError: (e: Error) => toast(errorText(e)),
   });
   const updateHighlight = useMutation({
     mutationFn: ({ hid, patch }: { hid: string; patch: { color?: HighlightColor; note?: string | null } }) => api.updateHighlight(hid, patch),
     onMutate: ({ hid, patch }) => setHighlights((all) => all.map((h) => (h.id === hid ? { ...h, ...patch } : h))),
     onSuccess: (h) => setHighlights((all) => all.map((x) => (x.id === h.id ? h : x))),
-    onError: (e: Error) => { toast(e.message); void highlightsQ.refetch(); },
+    onError: (e: Error) => { toast(errorText(e)); void highlightsQ.refetch(); },
   });
   const deleteHighlight = useMutation({
     mutationFn: (hid: string) => api.deleteHighlight(hid),
     onMutate: (hid) => setHighlights((all) => all.filter((h) => h.id !== hid)),
-    onSuccess: () => toast('Highlight removed'),
-    onError: (e: Error) => { toast(e.message); void highlightsQ.refetch(); },
+    onSuccess: () => toast(tr('highlight.removed')),
+    onError: (e: Error) => { toast(errorText(e)); void highlightsQ.refetch(); },
   });
 
   const highlightSelection = async (color: HighlightColor, withNote = false) => {
@@ -164,7 +166,7 @@ export default function ReaderPage() {
   const minutesLeft = loc?.remainingLocations != null ? Math.round((loc.remainingLocations * 1600) / 1100) : null;
   const language = b?.metadata.language ?? 'en';
 
-  if (book.error) return <div style={{ padding: 24 }} className="error">{(book.error as Error).message}</div>;
+  if (book.error) return <div style={{ padding: 24 }} className="error">{errorText(book.error)}</div>;
   if (!b || !draft || !presets.data) return <div style={{ height: '100%', background: t.page }} />;
 
   const barStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: t.page, color: t.ink, transition: 'opacity .2s', opacity: chrome ? 1 : 0, pointerEvents: chrome ? 'auto' : 'none' };
@@ -176,7 +178,7 @@ export default function ReaderPage() {
       onPick={(p: Preset) => { setActiveId(p.id); setDraft(p.settings); }}
       onChange={(patch) => setDraft({ ...draft, ...patch })}
       onUpdate={() => updatePreset.mutate()}
-      onSaveNew={() => { const n = prompt('Name for the new preset'); if (n?.trim()) savePreset.mutate(n.trim()); }}
+      onSaveNew={() => { const n = prompt(tr('reader.newPresetName')); if (n?.trim()) savePreset.mutate(n.trim()); }}
       onUseForBook={() => useForBook.mutate()} />
   );
 
@@ -196,22 +198,22 @@ export default function ReaderPage() {
   return (
     <div style={{ height: '100dvh', display: 'flex', flexDirection: 'column', background: t.page, color: t.ink }}>
       <header style={{ ...barStyle, borderBottom: `1px solid ${t.rule}`, paddingTop: 'calc(8px + env(safe-area-inset-top, 0px))' }}>
-        <button className="icon-btn" style={btn} aria-label="Back" onClick={() => (history.length > 1 ? nav(-1) : nav(`/book/${id}`))}><Icon name="back" /></button>
+        <button className="icon-btn" style={btn} aria-label={tr('common.back')} onClick={() => (history.length > 1 ? nav(-1) : nav(`/book/${id}`))}><Icon name="back" /></button>
         <div className="grow" style={{ minWidth: 0 }}>
           <div className="ellipsis" style={{ fontWeight: 600 }}>{b.metadata.title ?? b.fileName}</div>
           <div className="xs ellipsis" style={{ color: t.muted }}>
-            {isComic ? `Page ${(page ?? 0) + 1} of ${pages.data?.count ?? '…'}` : chapter ?? ''}{!isComic && ` · ${languageName(language)}`}
+            {isComic ? tr('reader.pageOf', { page: (page ?? 0) + 1, total: pages.data?.count ?? '…' }) : chapter ?? ''}{!isComic && ` · ${displayLanguage(language, lang)}`}
           </div>
         </div>
-        {isEpub && <button className="btn sm" style={btn} aria-label="Contents" aria-pressed={panel === 'toc'} onClick={() => setPanel(panel === 'toc' ? null : 'toc')}><Icon name="toc" size={16} /><span className="hide-mobile">Contents</span></button>}
-        {isEpub && <button className="btn sm" style={btn} aria-label="Search in book" aria-pressed={panel === 'search'} onClick={() => setPanel(panel === 'search' ? null : 'search')}><Icon name="search" size={16} /><span className="hide-mobile">Search</span></button>}
-        {isEpub && <button className="btn sm" style={btn} aria-label="Highlights and notes" aria-pressed={panel === 'notes'} onClick={() => setPanel(panel === 'notes' ? null : 'notes')}><Icon name="highlight" size={16} /><span className="hide-mobile">Notes{highlights.length ? ` · ${highlights.length}` : ''}</span></button>}
-        {b.format !== 'pdf' && <button className="btn sm" style={btn} aria-label="Formatting" onClick={() => setPanel(panel === 'format' ? null : 'format')}>Aa<span className="hide-mobile"> Formatting</span></button>}
+        {isEpub && <button className="btn sm" style={btn} aria-label={tr('reader.contents')} aria-pressed={panel === 'toc'} onClick={() => setPanel(panel === 'toc' ? null : 'toc')}><Icon name="toc" size={16} /><span className="hide-mobile">{tr('reader.contents')}</span></button>}
+        {isEpub && <button className="btn sm" style={btn} aria-label={tr('reader.searchInBook')} aria-pressed={panel === 'search'} onClick={() => setPanel(panel === 'search' ? null : 'search')}><Icon name="search" size={16} /><span className="hide-mobile">{tr('common.search')}</span></button>}
+        {isEpub && <button className="btn sm" style={btn} aria-label={tr('reader.highlightsNotes')} aria-pressed={panel === 'notes'} onClick={() => setPanel(panel === 'notes' ? null : 'notes')}><Icon name="highlight" size={16} /><span className="hide-mobile">{tr('reader.notes')}{highlights.length ? ` · ${highlights.length}` : ''}</span></button>}
+        {b.format !== 'pdf' && <button className="btn sm" style={btn} aria-label={tr('reader.formatting')} onClick={() => setPanel(panel === 'format' ? null : 'format')}>Aa<span className="hide-mobile"> {tr('reader.formatting')}</span></button>}
       </header>
 
       <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', position: 'relative', overflow: 'hidden' }}>
-        {error && <div className="error" style={{ margin: 24 }}>{error}</div>}
-        {isEpub && file.error && <div className="error" style={{ margin: 24 }}>{(file.error as Error).message}</div>}
+        {error && <div className="error" style={{ margin: 24 }}>{error.startsWith('epub-open-failed: ') ? tr('reader.epubFailed', { detail: error.slice(18) }) : error}</div>}
+        {isEpub && file.error && <div className="error" style={{ margin: 24 }}>{errorText(file.error)}</div>}
         {isEpub && file.data && (
           <EpubView ref={epub} data={file.data} bookId={id} language={language} settings={draft} initialCfi={jumpTo ?? b.progress?.location ?? null}
             highlights={highlights}
@@ -227,20 +229,20 @@ export default function ReaderPage() {
         {b.format === 'pdf' && <iframe title={b.metadata.title ?? 'PDF'} src={fileUrl(id)} style={{ flex: 1, border: 0, background: '#525659' }} />}
 
         {panel === 'format' && !mobile && (
-          <aside aria-label="Formatting" style={{ width: 360, flex: 'none', overflowY: 'auto', background: '#FFFFFF', color: '#15161A', borderLeft: '1px solid #E3E2DD', padding: 20 }}>
-            <div className="sheet-head" style={{ marginBottom: 12 }}><h2 style={{ fontSize: 18 }}>Formatting</h2><button className="icon-btn sm" aria-label="Close" onClick={() => setPanel(null)}><Icon name="close" size={14} /></button></div>
+          <aside aria-label={tr('reader.formatting')} style={{ width: 360, flex: 'none', overflowY: 'auto', background: '#FFFFFF', color: '#15161A', borderLeft: '1px solid #E3E2DD', padding: 20 }}>
+            <div className="sheet-head" style={{ marginBottom: 12 }}><h2 style={{ fontSize: 18 }}>{tr('reader.formatting')}</h2><button className="icon-btn sm" aria-label={tr('common.close')} onClick={() => setPanel(null)}><Icon name="close" size={14} /></button></div>
             {formatting}
           </aside>
         )}
         {(panel === 'search' || panel === 'notes') && !mobile && (
-          <aside aria-label={panel === 'search' ? 'Search' : 'Highlights and notes'} style={{ width: 340, flex: 'none', overflowY: 'auto', background: '#FFFFFF', color: '#15161A', borderLeft: '1px solid #E3E2DD', padding: 16 }}>
-            <div className="sheet-head" style={{ marginBottom: 8 }}><h2 style={{ fontSize: 18 }}>{panel === 'search' ? 'Search in book' : 'Highlights & notes'}</h2><button className="icon-btn sm" aria-label="Close" onClick={() => setPanel(null)}><Icon name="close" size={14} /></button></div>
+          <aside aria-label={panel === 'search' ? tr('common.search') : tr('reader.highlightsNotes')} style={{ width: 340, flex: 'none', overflowY: 'auto', background: '#FFFFFF', color: '#15161A', borderLeft: '1px solid #E3E2DD', padding: 16 }}>
+            <div className="sheet-head" style={{ marginBottom: 8 }}><h2 style={{ fontSize: 18 }}>{panel === 'search' ? tr('reader.searchInBook') : tr('reader.highlightsNotes')}</h2><button className="icon-btn sm" aria-label={tr('common.close')} onClick={() => setPanel(null)}><Icon name="close" size={14} /></button></div>
             {panel === 'search' ? searchPanel : notesPanel}
           </aside>
         )}
         {panel === 'toc' && !mobile && (
-          <aside aria-label="Contents" style={{ width: 320, flex: 'none', overflowY: 'auto', background: '#FFFFFF', color: '#15161A', borderLeft: '1px solid #E3E2DD', padding: 16 }}>
-            <div className="sheet-head" style={{ marginBottom: 8 }}><h2 style={{ fontSize: 18 }}>Contents</h2><button className="icon-btn sm" aria-label="Close" onClick={() => setPanel(null)}><Icon name="close" size={14} /></button></div>
+          <aside aria-label={tr('reader.contents')} style={{ width: 320, flex: 'none', overflowY: 'auto', background: '#FFFFFF', color: '#15161A', borderLeft: '1px solid #E3E2DD', padding: 16 }}>
+            <div className="sheet-head" style={{ marginBottom: 8 }}><h2 style={{ fontSize: 18 }}>{tr('reader.contents')}</h2><button className="icon-btn sm" aria-label={tr('common.close')} onClick={() => setPanel(null)}><Icon name="close" size={14} /></button></div>
             <TocList toc={toc} onGo={(href) => { epub.current?.goTo(href); }} />
           </aside>
         )}
@@ -249,26 +251,26 @@ export default function ReaderPage() {
       <footer style={{ ...barStyle, borderTop: `1px solid ${t.rule}`, paddingBottom: 'calc(8px + env(safe-area-inset-bottom, 0px))', fontSize: 12, color: t.muted }}>
         {isComic ? (
           <>
-            <button className="icon-btn sm" style={btn} aria-label="Previous page" onClick={() => comic.current?.prev()}><Icon name="back" size={16} /></button>
-            <input type="range" min={0} max={Math.max(0, (pages.data?.count ?? 1) - 1)} value={page ?? 0} onChange={(e) => setPage(Number(e.target.value))} aria-label="Page" className="grow" />
-            <button className="icon-btn sm" style={btn} aria-label="Next page" onClick={() => comic.current?.next()}><Icon name="next" size={16} /></button>
+            <button className="icon-btn sm" style={btn} aria-label={tr('reader.prevPage')} onClick={() => comic.current?.prev()}><Icon name="back" size={16} /></button>
+            <input type="range" min={0} max={Math.max(0, (pages.data?.count ?? 1) - 1)} value={page ?? 0} onChange={(e) => setPage(Number(e.target.value))} aria-label={tr('reader.page')} className="grow" />
+            <button className="icon-btn sm" style={btn} aria-label={tr('reader.nextPage')} onClick={() => comic.current?.next()}><Icon name="next" size={16} /></button>
           </>
         ) : isEpub ? (
           <>
-            <button className="icon-btn sm" style={btn} aria-label="Previous page" onClick={() => epub.current?.prev()}><Icon name="back" size={16} /></button>
+            <button className="icon-btn sm" style={btn} aria-label={tr('reader.prevPage')} onClick={() => epub.current?.prev()}><Icon name="back" size={16} /></button>
             {searchNav ? (
               <span className="grow row" style={{ justifyContent: 'center', gap: 6 }}>
-                <button className="icon-btn sm" style={btn} aria-label="Previous match" disabled={searchNav.index === 0} onClick={() => goToHit(searchNav.hits[searchNav.index - 1]!, searchNav.index - 1, searchNav.hits)}><Icon name="up" size={14} /></button>
-                <span style={{ whiteSpace: 'nowrap' }}>{mobile ? '' : 'Match '}{searchNav.index + 1} of {searchNav.hits.length}</span>
-                <button className="icon-btn sm" style={btn} aria-label="Next match" disabled={searchNav.index >= searchNav.hits.length - 1} onClick={() => goToHit(searchNav.hits[searchNav.index + 1]!, searchNav.index + 1, searchNav.hits)}><Icon name="down" size={14} /></button>
-                <button className="icon-btn sm" style={btn} aria-label="Close search" onClick={() => { setSearchNav(null); epub.current?.showHit(null); }}><Icon name="close" size={14} /></button>
+                <button className="icon-btn sm" style={btn} aria-label={tr('reader.prevMatch')} disabled={searchNav.index === 0} onClick={() => goToHit(searchNav.hits[searchNav.index - 1]!, searchNav.index - 1, searchNav.hits)}><Icon name="up" size={14} /></button>
+                <span style={{ whiteSpace: 'nowrap' }}>{tr(mobile ? 'reader.matchShort' : 'reader.match', { index: searchNav.index + 1, total: searchNav.hits.length })}</span>
+                <button className="icon-btn sm" style={btn} aria-label={tr('reader.nextMatch')} disabled={searchNav.index >= searchNav.hits.length - 1} onClick={() => goToHit(searchNav.hits[searchNav.index + 1]!, searchNav.index + 1, searchNav.hits)}><Icon name="down" size={14} /></button>
+                <button className="icon-btn sm" style={btn} aria-label={tr('reader.closeSearch')} onClick={() => { setSearchNav(null); epub.current?.showHit(null); }}><Icon name="close" size={14} /></button>
               </span>
-            ) : <span className="grow" style={{ textAlign: 'center' }}>{mobile ? '' : 'Long-press a word to look it up · select text to highlight'}</span>}
-            <span style={{ whiteSpace: 'nowrap' }}>{Math.round((percent ?? 0) * 100)}%{!(searchNav && mobile) && minutesLeft !== null && minutesLeft > 0 ? ` · ${minutesLeft >= 60 ? `${Math.floor(minutesLeft / 60)} h ${minutesLeft % 60} min` : `${minutesLeft} min`} left` : ''}</span>
-            <button className="icon-btn sm" style={btn} aria-label="Next page" onClick={() => epub.current?.next()}><Icon name="next" size={16} /></button>
+            ) : <span className="grow" style={{ textAlign: 'center' }}>{mobile ? '' : tr('reader.hint')}</span>}
+            <span style={{ whiteSpace: 'nowrap' }}>{Math.round((percent ?? 0) * 100)}%{!(searchNav && mobile) && minutesLeft !== null && minutesLeft > 0 ? ` · ${minutesLeft >= 60 ? tr('reader.hoursLeft', { hours: Math.floor(minutesLeft / 60), minutes: minutesLeft % 60 }) : tr('reader.minutesLeft', { minutes: minutesLeft })}` : ''}</span>
+            <button className="icon-btn sm" style={btn} aria-label={tr('reader.nextPage')} onClick={() => epub.current?.next()}><Icon name="next" size={16} /></button>
           </>
         ) : (
-          <span className="grow">PDF opens in your browser's viewer. <Link to={`/book/${id}`}>Book details</Link></span>
+          <span className="grow">{tr('reader.pdfNote')} <Link to={`/book/${id}`}>{tr('reader.bookDetails')}</Link></span>
         )}
       </footer>
 
@@ -279,7 +281,7 @@ export default function ReaderPage() {
             const hit = lookup.hit;
             setLookup(null);
             epub.current?.clearSelection();
-            addHighlight.mutate({ cfi: (hit.sentenceCfi ?? hit.cfi)!, text: hit.sentenceCfi && hit.sentence ? hit.sentence : hit.word, color: 'marigold' }, { onSuccess: () => toast('Highlighted') });
+            addHighlight.mutate({ cfi: (hit.sentenceCfi ?? hit.cfi)!, text: hit.sentenceCfi && hit.sentence ? hit.sentence : hit.word, color: 'marigold' }, { onSuccess: () => toast(tr('highlight.added')) });
           } : undefined} />
       )}
       {selection && !lookup && (
@@ -291,7 +293,7 @@ export default function ReaderPage() {
             setSelection(null);
             setLookup({ hit: { word: sel.text, sentence: null, range: document.createRange(), sentenceRange: null, cfi: sel.cfi, sentenceCfi: null }, rect: sel.rect });
           }}
-          onCopy={() => { void navigator.clipboard?.writeText(selection.text).then(() => toast('Copied')); setSelection(null); epub.current?.clearSelection(); }} />
+          onCopy={() => { void navigator.clipboard?.writeText(selection.text).then(() => toast(tr('common.copied'))); setSelection(null); epub.current?.clearSelection(); }} />
       )}
       {editing && editingHighlight && (
         <HighlightEditor highlight={editingHighlight} anchor={editing.rect} mobile={mobile} autoFocus={editing.autoFocus}
@@ -299,20 +301,21 @@ export default function ReaderPage() {
           onDelete={() => { deleteHighlight.mutate(editingHighlight.id); setEditing(null); }}
           onClose={() => setEditing(null)} />
       )}
-      {panel === 'search' && mobile && <Dialog title="Search in book" onClose={() => setPanel(null)}>{searchPanel}</Dialog>}
-      {panel === 'notes' && mobile && <Dialog title="Highlights & notes" onClose={() => setPanel(null)}>{notesPanel}</Dialog>}
-      {panel === 'format' && mobile && <Dialog title="Formatting" onClose={() => setPanel(null)}>{formatting}</Dialog>}
-      {panel === 'toc' && mobile && <Dialog title="Contents" onClose={() => setPanel(null)}><TocList toc={toc} onGo={(href) => { epub.current?.goTo(href); setPanel(null); }} /></Dialog>}
+      {panel === 'search' && mobile && <Dialog title={tr('reader.searchInBook')} onClose={() => setPanel(null)}>{searchPanel}</Dialog>}
+      {panel === 'notes' && mobile && <Dialog title={tr('reader.highlightsNotes')} onClose={() => setPanel(null)}>{notesPanel}</Dialog>}
+      {panel === 'format' && mobile && <Dialog title={tr('reader.formatting')} onClose={() => setPanel(null)}>{formatting}</Dialog>}
+      {panel === 'toc' && mobile && <Dialog title={tr('reader.contents')} onClose={() => setPanel(null)}><TocList toc={toc} onGo={(href) => { epub.current?.goTo(href); setPanel(null); }} /></Dialog>}
     </div>
   );
 }
 
 function TocList({ toc, onGo }: { toc: NavItem[]; onGo: (href: string) => void }) {
+  const t = useT();
   const flat = flatToc(toc);
-  if (!flat.length) return <div className="small muted">This book has no table of contents.</div>;
+  if (!flat.length) return <div className="small muted">{t('reader.noToc')}</div>;
   return (
     <div className="nav">
-      {flat.map((t, i) => <button key={i} className="navlink" style={{ paddingLeft: 12 + t.depth * 16, fontSize: 14 }} onClick={() => onGo(t.href)}>{t.label}</button>)}
+      {flat.map((e, i) => <button key={i} className="navlink" style={{ paddingLeft: 12 + e.depth * 16, fontSize: 14 }} onClick={() => onGo(e.href)}>{e.label}</button>)}
     </div>
   );
 }

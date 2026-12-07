@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } f
 import type { PresetSettings } from '@quire/shared';
 import { THEME_COLORS } from '@quire/shared';
 import { pageUrl } from '../lib/api';
+import { useT } from '../lib/i18n';
 import { classifyGesture, dragOffset, pageSlider, swipeDirection, zoomedIn } from './swipe';
 
 export interface ComicHandle { next(): void; prev(): void; goTo(page: number): void }
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export const ComicView = forwardRef<ComicHandle, Props>(function ComicView({ bookId, count, page, settings, onPage, onTapCenter }, ref) {
+  const tr = useT();
   const scroller = useRef<HTMLDivElement>(null);
   const img = useRef<HTMLImageElement>(null);
   const touch = useRef<{ x: number; y: number; t: number; mode: 'swipe' | 'other' | null } | null>(null);
@@ -89,7 +91,7 @@ export const ComicView = forwardRef<ComicHandle, Props>(function ComicView({ boo
         const width = e.currentTarget.clientWidth;
         void slider.turn(dir, width, () => new Promise<boolean>((resolve) => { pending.current = { offset: dir * width, done: resolve }; go(target); }));
       }}>
-      <img ref={img} key={page} src={pageUrl(bookId, page)} alt={`Page ${page + 1} of ${count}`} draggable={false}
+      <img ref={img} key={page} src={pageUrl(bookId, page)} alt={tr('reader.pageOf', { page: page + 1, total: count })} draggable={false}
         style={fitPage ? { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' } : { width: `min(100%, ${Math.max(settings.measure, 900)}px)`, height: 'auto' }} />
     </div>
   );

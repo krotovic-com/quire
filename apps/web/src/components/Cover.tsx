@@ -1,5 +1,6 @@
 import type { Book } from '@quire/shared';
 import { coverUrl } from '../lib/api';
+import { useT } from '../lib/i18n';
 
 const PALETTE: [string, string][] = [
   ['#1E3A5F', '#F3EBDD'], ['#F3EBDD', '#7A1E2C'], ['#F2A93B', '#15161A'], ['#15161A', '#C7D2FE'], ['#0F766E', '#F4F4F2'],
@@ -9,6 +10,7 @@ const colorsFor = (id: string) => PALETTE[[...id].reduce((a, c) => a + c.charCod
 
 /** Real cover when there is one, otherwise a typographic cover in brand colours. */
 export function Cover({ book, thumb = true, badge = true }: { book: Book; thumb?: boolean; badge?: boolean }) {
+  const t = useT();
   const [bg, fg] = colorsFor(book.id);
   return (
     <div className="cover" style={{ background: book.hasCover ? undefined : bg, color: fg }}>
@@ -20,7 +22,7 @@ export function Cover({ book, thumb = true, badge = true }: { book: Book; thumb?
           <div className="a">{book.metadata.authors?.join(', ')}</div>
         </div>
       )}
-      {badge && book.kind === 'comic' && <span className="badge">COMIC</span>}
+      {badge && book.kind === 'comic' && <span className="badge">{t('book.comicBadge')}</span>}
     </div>
   );
 }

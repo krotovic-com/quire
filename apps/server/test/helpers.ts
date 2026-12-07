@@ -5,7 +5,7 @@ import JSZip from 'jszip';
 import sharp from 'sharp';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { loadConfig } from '../src/config.js';
+import { loadConfig, type Config } from '../src/config.js';
 import type { AiClient } from '../src/metadata/ai.js';
 import type { FetchFn } from '../src/context.js';
 
@@ -78,9 +78,9 @@ export const stubAi = (overrides: Partial<AiClient> = {}): AiClient => ({
   ...overrides,
 });
 
-export async function setup(opts: { routes?: Routes; ai?: AiClient | null; openRegistration?: boolean } = {}) {
+export async function setup(opts: { routes?: Routes; ai?: AiClient | null; openRegistration?: boolean; config?: Partial<Config> } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quire-test-'));
-  const config = loadConfig({}, { dataDir, openRegistration: opts.openRegistration ?? false, webDist: null });
+  const config = loadConfig({}, { dataDir, openRegistration: opts.openRegistration ?? false, webDist: null, ...opts.config });
   const ff = fakeFetch(opts.routes ?? {});
   const built = await buildApp({ config, fetch: ff.fn, ai: opts.ai === undefined ? stubAi() : opts.ai });
   return { ...built, calls: ff.calls, dataDir, cleanup: async () => { await built.app.close(); fs.rmSync(dataDir, { recursive: true, force: true }); } };

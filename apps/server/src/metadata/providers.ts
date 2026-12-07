@@ -1,4 +1,4 @@
-import type { BookKind, BookMetadata, MetadataSource } from '@quire/shared';
+import type { BookKind, BookMetadata, MessagePart, MetadataSource } from '@quire/shared';
 import { normalizeLanguage } from '@quire/shared';
 import type { AppContext, FetchFn } from '../context.js';
 import { stripHtml } from './epub.js';
@@ -17,8 +17,8 @@ export interface ProviderResult {
   source: MetadataSource;
   metadata: BookMetadata;
   covers: string[];
-  /** How the match was made, shown in the upload queue. */
-  matchedBy: string;
+  /** How the match was made, shown in the upload queue (a UI message key). */
+  matchedBy: MessagePart;
 }
 
 export const USER_AGENT = 'Quire/0.1 (self-hosted ebook library)';
@@ -66,13 +66,13 @@ interface OlDoc {
 export async function openLibrary(ctx: AppContext, q: LookupQuery): Promise<ProviderResult | null> {
   const fields = 'key,title,subtitle,author_name,first_publish_year,isbn,publisher,language,subject,cover_i,number_of_pages_median';
   let url: string;
-  let matchedBy: string;
+  let matchedBy: MessagePart;
   if (q.isbn) {
     url = `https://openlibrary.org/search.json?isbn=${encodeURIComponent(q.isbn)}&fields=${fields}&limit=1`;
-    matchedBy = `Matched by ISBN ${q.isbn}`;
+    matchedBy = { key: 'upload.msg.byIsbn', vars: { isbn: q.isbn } };
   } else if (q.title) {
     url = `https://openlibrary.org/search.json?title=${encodeURIComponent(q.title)}${q.authors?.[0] ? `&author=${encodeURIComponent(q.authors[0])}` : ''}&fields=${fields}&limit=5`;
-    matchedBy = q.authors?.length ? 'Matched by title + author' : 'Matched by title';
+    matchedBy = { key: q.authors?.length ? 'upload.msg.byTitleAuthor' : 'upload.msg.byTitle' };
   } else return null;
   const res = await fetchJson<{ docs: OlDoc[] }>(ctx.fetch, url);
   const doc = res?.docs.find((d) => q.isbn || (titleSimilarity(d.title, q.title!) >= 0.6 && authorMatches(q.authors, d.author_name)));
@@ -114,9 +114,9 @@ interface GbVolume {
 
 export async function googleBooks(ctx: AppContext, q: LookupQuery): Promise<ProviderResult | null> {
   let query: string;
-  let matchedBy: string;
-  if (q.isbn) { query = `isbn:${q.isbn}`; matchedBy = `Matched by ISBN ${q.isbn}`; }
-  else if (q.title) { query = `intitle:${q.title}${q.authors?.[0] ? ` inauthor:${q.authors[0]}` : ''}`; matchedBy = q.authors?.length ? 'Matched by title + author' : 'Matched by title'; }
+  let matchedBy: MessagePart;
+  if (q.isbn) { query = `isbn:${q.isbn}`; matchedBy = { key: 'upload.msg.byIsbn', vars: { isbn: q.isbn } }; }
+  else if (q.title) { query = `intitle:${q.title}${q.authors?.[0] ? ` inauthor:${q.authors[0]}` : ''}`; matchedBy = { key: q.authors?.length ? 'upload.msg.byTitleAuthor' : 'upload.msg.byTitle' }; }
   else return null;
   const key = ctx.config.keys.googleBooks ? `&key=${encodeURIComponent(ctx.config.keys.googleBooks)}` : '';
   const res = await fetchJson<{ items?: GbVolume[] }>(ctx.fetch, `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=5${key}`);
@@ -163,7 +163,7 @@ export async function comicVine(ctx: AppContext, q: LookupQuery): Promise<Provid
   const cover = hit.image?.super_url ?? hit.image?.original_url;
   return {
     source: 'comicvine',
-    matchedBy: q.seriesIndex ? `Matched by series + issue #${q.seriesIndex}` : 'Matched by series',
+    matchedBy: q.seriesIndex ? { key: 'upload.msg.bySeriesIssue', vars: { issue: q.seriesIndex } } : { key: 'upload.msg.bySeries' },
     covers: cover ? [cover] : [],
     metadata: {
       title: hit.name ? `${series}: ${hit.name}` : `${series}${hit.issue_number ? ` #${hit.issue_number}` : ''}`,
@@ -197,7 +197,7 @@ export async function metron(ctx: AppContext, q: LookupQuery): Promise<ProviderR
   const seriesName = issue.series?.name ?? series;
   return {
     source: 'metron',
-    matchedBy: q.seriesIndex ? `Matched by series + issue #${q.seriesIndex}` : 'Matched by series',
+    matchedBy: q.seriesIndex ? { key: 'upload.msg.bySeriesIssue', vars: { issue: q.seriesIndex } } : { key: 'upload.msg.bySeries' },
     covers: issue.image ? [issue.image] : [],
     metadata: {
       title: issue.title || issue.name?.[0] ? `${seriesName}: ${issue.title || issue.name?.[0]}` : `${seriesName} #${issue.number}`,

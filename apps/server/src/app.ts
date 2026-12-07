@@ -22,6 +22,8 @@ import { uploadRoutes } from './routes/uploads.js';
 import { meRoutes } from './routes/me.js';
 import { readingRoutes } from './routes/reading.js';
 import { DictionaryPacks } from './services/dictionaries.js';
+import { UiTranslations } from './services/uiTranslations.js';
+import { i18nRoutes } from './routes/i18n.js';
 
 export interface BuildOptions {
   config: Config;
@@ -59,6 +61,8 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
   const queue = new JobQueue(ctx);
   const dict = new DictionaryPacks(ctx);
   ctx.dict = dict;
+  const ui = new UiTranslations(ctx);
+  ctx.ui = ui;
 
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024, trustProxy: true });
   await app.register(cookie);
@@ -90,6 +94,7 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
   uploadRoutes(app, ctx, queue);
   meRoutes(app, ctx);
   readingRoutes(app, ctx, dict);
+  i18nRoutes(app, ctx, ui);
   app.get('/api/health', async () => ({ ok: true }));
 
   if (config.webDist && fs.existsSync(config.webDist)) {
@@ -108,6 +113,6 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
     app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: 'Not found' }));
   }
 
-  app.addHook('onClose', async () => db.close());
+  app.addHook('onClose', async () => { await ui.idle(); db.close(); });
   return { app, ctx, queue };
 }

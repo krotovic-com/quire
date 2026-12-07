@@ -1,5 +1,6 @@
 import type { UserSettings } from '@quire/shared';
 import { z } from 'zod';
+import { UI_LANGUAGE_RE } from '@quire/shared';
 import type { DB } from '../db/index.js';
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -12,6 +13,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   aiReviewRequired: true,
   defaultPresetId: null,
   comicsPresetId: null,
+  uiLanguage: null,
 };
 
 const provider = z.enum(['file', 'openlibrary', 'googlebooks', 'comicvine', 'metron', 'ai']);
@@ -25,6 +27,7 @@ export const settingsPatchSchema = z.object({
   aiReviewRequired: z.boolean(),
   defaultPresetId: z.string().nullable(),
   comicsPresetId: z.string().nullable(),
+  uiLanguage: z.string().regex(UI_LANGUAGE_RE).nullable(),
 }).partial();
 
 export function getSettings(db: DB, userId: string): UserSettings {

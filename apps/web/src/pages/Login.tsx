@@ -5,8 +5,10 @@ import { Logo } from '../components/Icon';
 import { ErrorText } from '../components/ui';
 import { api } from '../lib/api';
 import { useInfo } from '../lib/hooks';
+import { useT } from '../lib/i18n';
 
 export function AuthCard({ invite, inviteTitle }: { invite?: string; inviteTitle?: string }) {
+  const t = useT();
   const info = useInfo();
   const qc = useQueryClient();
   const [params] = useSearchParams();
@@ -43,30 +45,30 @@ export function AuthCard({ invite, inviteTitle }: { invite?: string; inviteTitle
       <form className="card stack" style={{ width: 'min(420px, 100%)', gap: 16 }} onSubmit={submit}>
         <div className="row"><Logo size={40} /><span className="display" style={{ fontSize: 28 }}>Quire</span></div>
         <div>
-          <h1 style={{ fontSize: 22 }}>{inviteTitle ?? (setup ? 'Set up your library' : mode === 'login' ? 'Sign in' : 'Create an account')}</h1>
-          {setup && <p className="muted small" style={{ margin: '6px 0 0' }}>This first account will be the administrator.</p>}
+          <h1 style={{ fontSize: 22 }}>{inviteTitle ?? (setup ? t('auth.setupTitle') : mode === 'login' ? t('auth.signIn') : t('auth.createAccountTitle'))}</h1>
+          {setup && <p className="muted small" style={{ margin: '6px 0 0' }}>{t('auth.setupHint')}</p>}
         </div>
-        <label className="field">Username{mode === 'login' ? ' or email' : ''}
+        <label className="field">{mode === 'login' ? t('auth.usernameOrEmail') : t('auth.username')}
           <input className="input" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required />
         </label>
         {mode === 'register' && (
           <>
-            <label className="field">Your name (shown to people you share with)
+            <label className="field">{t('auth.displayName')}
               <input className="input" autoComplete="name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
             </label>
-            <label className="field">Email (optional, lets others invite you by email)
+            <label className="field">{t('auth.email')}
               <input className="input" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
             </label>
           </>
         )}
-        <label className="field">Password
+        <label className="field">{t('auth.password')}
           <input className="input" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} minLength={mode === 'register' ? 8 : undefined} value={password} onChange={(e) => setPassword(e.target.value)} required />
         </label>
         <ErrorText error={error} />
-        <button className="btn primary" disabled={busy}>{mode === 'login' ? 'Sign in' : setup ? 'Create admin account' : 'Create account'}</button>
+        <button className="btn primary" disabled={busy}>{mode === 'login' ? t('auth.signIn') : setup ? t('auth.createAdmin') : t('auth.createAccount')}</button>
         {!setup && canRegister && (
           <button type="button" className="btn ghost sm" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
-            {mode === 'login' ? 'New here? Create an account' : 'Already have an account? Sign in'}
+            {mode === 'login' ? t('auth.switchToRegister') : t('auth.switchToLogin')}
           </button>
         )}
       </form>

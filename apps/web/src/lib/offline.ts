@@ -25,7 +25,7 @@ async function store(cache: Cache, url: string): Promise<number> {
 }
 
 export async function saveOffline(book: Book, pageCount: number | null, onProgress?: (f: number) => void): Promise<OfflineEntry> {
-  if (!offlineSupported()) throw new Error('This browser cannot keep books offline.');
+  if (!offlineSupported()) throw new Error('offline-unsupported');
   void navigator.storage?.persist?.();
   const images = await caches.open(IMAGES);
   let bytes = 0;

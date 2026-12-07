@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { BookFormat, BookKind, BookMetadata, MetadataField, MetadataSource, ProviderId, UploadJob, UploadStatus } from '@quire/shared';
+import type { BookFormat, BookKind, BookMetadata, MessagePart, MetadataField, MetadataSource, ProviderId, UploadJob, UploadStatus } from '@quire/shared';
+import { EN_MESSAGES, formatMessage } from '@quire/shared';
 import type { AppContext } from '../context.js';
 import { sha256File } from '../lib/hash.js';
 import { newId } from '../lib/ids.js';
@@ -186,15 +187,24 @@ export function libraryLanguage(ctx: AppContext, userId: string, bookId: string,
 
 interface JobRow {
   id: string; user_id: string; library_id: string; file_name: string; file_size: number; temp_path: string | null; status: UploadStatus;
-  message: string; matched_by: MetadataSource | null; book_id: string | null; duplicate_of: string | null; created_at: string;
+  message: string; message_parts: string | null; matched_by: MetadataSource | null; book_id: string | null; duplicate_of: string | null; created_at: string;
 }
 
 export const toJob = (r: JobRow): UploadJob => ({
   id: r.id, libraryId: r.library_id, fileName: r.file_name, fileSize: r.file_size, status: r.status, message: r.message,
+  messageParts: r.message_parts ? (JSON.parse(r.message_parts) as MessagePart[]) : null,
   matchedBy: r.matched_by, bookId: r.book_id, duplicateOf: r.duplicate_of, createdAt: r.created_at,
 });
 
-function setJob(ctx: AppContext, id: string, patch: Partial<Pick<JobRow, 'status' | 'message' | 'matched_by' | 'book_id' | 'duplicate_of' | 'temp_path'>>) {
+/** A job status message: English text for logs and old clients, plus message keys the UI translates. */
+export function jobMessage(...parts: MessagePart[]): Pick<JobRow, 'message' | 'message_parts'> {
+  return {
+    message: parts.map((p) => formatMessage('en', [EN_MESSAGES], p.key, p.vars)).join(' · '),
+    message_parts: JSON.stringify(parts),
+  };
+}
+
+function setJob(ctx: AppContext, id: string, patch: Partial<Pick<JobRow, 'status' | 'message' | 'message_parts' | 'matched_by' | 'book_id' | 'duplicate_of' | 'temp_path'>>) {
   const keys = Object.keys(patch) as (keyof typeof patch)[];
   if (!keys.length) return;
   ctx.db.prepare(`UPDATE upload_jobs SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => patch[k] ?? null), id);
@@ -202,8 +212,9 @@ function setJob(ctx: AppContext, id: string, patch: Partial<Pick<JobRow, 'status
 
 export function createJob(ctx: AppContext, userId: string, libraryId: string, fileName: string, fileSize: number, tempPath: string): UploadJob {
   const id = newId();
-  ctx.db.prepare('INSERT INTO upload_jobs (id, user_id, library_id, file_name, file_size, temp_path, status, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, userId, libraryId, fileName, fileSize, tempPath, 'queued', 'Waiting to be read');
+  const msg = jobMessage({ key: 'upload.msg.waiting' });
+  ctx.db.prepare('INSERT INTO upload_jobs (id, user_id, library_id, file_name, file_size, temp_path, status, message, message_parts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, userId, libraryId, fileName, fileSize, tempPath, 'queued', msg.message, msg.message_parts);
   return toJob(ctx.db.prepare('SELECT * FROM upload_jobs WHERE id = ?').get(id) as JobRow);
 }
 
@@ -215,14 +226,14 @@ export async function processJob(ctx: AppContext, jobId: string, opts: { force?:
   const job = getJobRow(ctx, jobId);
   if (!job || !job.temp_path) return;
   const tmp = job.temp_path;
-  const fail = async (message: string) => {
-    setJob(ctx, jobId, { status: 'failed', message, temp_path: null });
+  const fail = async (...parts: MessagePart[]) => {
+    setJob(ctx, jobId, { status: 'failed', ...jobMessage(...parts), temp_path: null });
     await fs.promises.rm(tmp, { force: true });
   };
   try {
-    setJob(ctx, jobId, { status: 'processing', message: 'Reading the file' });
+    setJob(ctx, jobId, { status: 'processing', ...jobMessage({ key: 'upload.msg.reading' }) });
     let format = detectFormat(job.file_name);
-    if (!format) return await fail('Unsupported file type. Use EPUB, PDF, CBZ or CBR.');
+    if (!format) return await fail({ key: 'upload.msg.unsupported' });
     if (format === 'cbz' && (await isEpub(tmp))) format = 'epub';
     const hash = await sha256File(tmp);
 
@@ -232,13 +243,13 @@ export async function processJob(ctx: AppContext, jobId: string, opts: { force?:
       const inTarget = sameFile.find((b) => ctx.db.prepare('SELECT 1 FROM library_books WHERE library_id = ? AND book_id = ?').get(job.library_id, b.id));
       if (inTarget) {
         const lib = ctx.db.prepare('SELECT name FROM libraries WHERE id = ?').get(job.library_id) as { name: string };
-        setJob(ctx, jobId, { status: 'duplicate', message: `Same file already in ${lib.name}`, duplicate_of: inTarget.id });
+        setJob(ctx, jobId, { status: 'duplicate', ...jobMessage({ key: 'upload.msg.sameFile', vars: { library: lib.name } }), duplicate_of: inTarget.id });
         return;
       }
       const accessible = sameFile.find((b) => ctx.db.prepare(`SELECT 1 FROM library_books lb JOIN library_members m ON m.library_id = lb.library_id AND m.user_id = ? WHERE lb.book_id = ?`).get(job.user_id, b.id));
       if (accessible) {
         ctx.db.prepare('INSERT OR IGNORE INTO library_books (library_id, book_id, added_by) VALUES (?, ?, ?)').run(job.library_id, accessible.id, job.user_id);
-        setJob(ctx, jobId, { status: 'matched', message: 'Already in another of your libraries, added here too', book_id: accessible.id, matched_by: 'file', temp_path: null });
+        setJob(ctx, jobId, { status: 'matched', ...jobMessage({ key: 'upload.msg.alsoAdded' }), book_id: accessible.id, matched_by: 'file', temp_path: null });
         await fs.promises.rm(tmp, { force: true });
         return;
       }
@@ -250,7 +261,7 @@ export async function processJob(ctx: AppContext, jobId: string, opts: { force?:
       ex = await extract(ctx, format, tmp, bookId);
     } catch (e) {
       await ctx.storage.removeBook(bookId);
-      return await fail(`Could not read this file: ${(e as Error).message}`);
+      return await fail({ key: 'upload.msg.unreadable', vars: { detail: (e as Error).message } });
     }
     const nameGuess = ex.kind === 'comic' ? parseComicFileName(job.file_name) : { title: path.basename(job.file_name, path.extname(job.file_name)).replace(/[_]+/g, ' ').trim() };
 
@@ -259,13 +270,13 @@ export async function processJob(ctx: AppContext, jobId: string, opts: { force?:
       const dup = ctx.db.prepare('SELECT b.id FROM books b JOIN library_books lb ON lb.book_id = b.id WHERE lb.library_id = ? AND b.isbn = ?').get(job.library_id, ex.metadata.isbn) as { id: string } | undefined;
       if (dup) {
         await ctx.storage.removeBook(bookId);
-        setJob(ctx, jobId, { status: 'duplicate', message: `Same ISBN ${ex.metadata.isbn} already in this library`, duplicate_of: dup.id });
+        setJob(ctx, jobId, { status: 'duplicate', ...jobMessage({ key: 'upload.msg.sameIsbn', vars: { isbn: ex.metadata.isbn } }), duplicate_of: dup.id });
         return;
       }
     }
 
     let coverSaved = ex.cover ? await saveCover(ctx, bookId, ex.cover) : false;
-    setJob(ctx, jobId, { message: 'Looking up details' });
+    setJob(ctx, jobId, jobMessage({ key: 'upload.msg.lookingUp' }));
 
     const fileMetadata: BookMetadata = { ...ex.metadata };
     const sourcesPre: Partial<Record<MetadataField, MetadataSource>> = {};
@@ -294,16 +305,16 @@ export async function processJob(ctx: AppContext, jobId: string, opts: { force?:
     })();
 
     const m = enriched.matched;
-    const coverNote = enriched.covers.length > 1 ? ` · ${enriched.covers.length} covers found` : '';
+    const coverNote: MessagePart[] = enriched.covers.length > 1 ? [{ key: 'upload.msg.coversFound', vars: { count: enriched.covers.length } }] : [];
     if (enriched.needsReview.length) {
-      setJob(ctx, jobId, { status: 'review', message: `${m ? m.matchedBy : 'No catalogue match'} · AI suggested ${enriched.needsReview.length} fields`, matched_by: 'ai', book_id: bookId, temp_path: null });
+      setJob(ctx, jobId, { status: 'review', ...jobMessage(m ? m.matchedBy : { key: 'upload.msg.noMatch' }, { key: 'upload.msg.aiSuggested', vars: { count: enriched.needsReview.length } }), matched_by: 'ai', book_id: bookId, temp_path: null });
     } else if (m) {
-      setJob(ctx, jobId, { status: 'matched', message: `${m.matchedBy}${coverNote}`, matched_by: m.source, book_id: bookId, temp_path: null });
+      setJob(ctx, jobId, { status: 'matched', ...jobMessage(m.matchedBy, ...coverNote), matched_by: m.source, book_id: bookId, temp_path: null });
     } else {
-      setJob(ctx, jobId, { status: 'matched', message: Object.keys(fileMetadata).length ? 'Details read from the file' : 'Added with the file name; edit details any time', matched_by: 'file', book_id: bookId, temp_path: null });
+      setJob(ctx, jobId, { status: 'matched', ...jobMessage({ key: Object.keys(fileMetadata).length ? 'upload.msg.fromFile' : 'upload.msg.fileNameOnly' }), matched_by: 'file', book_id: bookId, temp_path: null });
     }
   } catch (e) {
-    await fail(`Something went wrong: ${(e as Error).message}`);
+    await fail({ key: 'upload.msg.error', vars: { detail: (e as Error).message } });
   }
 }
 

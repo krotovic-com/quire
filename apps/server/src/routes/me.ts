@@ -20,6 +20,8 @@ export function meRoutes(app: FastifyInstance, ctx: AppContext) {
     if (patch.comicsPresetId) getPreset(db, u.id, patch.comicsPresetId);
     const next = { ...getSettings(db, u.id), ...patch };
     saveSettings(db, u.id, next);
+    // Start translating a newly chosen app language right away.
+    if (patch.uiLanguage) ctx.ui?.ensure(patch.uiLanguage);
     return next;
   });
 

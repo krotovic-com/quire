@@ -10,6 +10,19 @@ export interface AiClient {
   localizeMetadata(input: { description?: string; subjects?: string[]; to: string }): Promise<{ description?: string; subjects?: string[] } | null>;
   translate(input: { word: string; sentence: string | null; from: string; to: string }): Promise<{ text: string; inContext: string | null } | null>;
   define(input: { word: string; sentence: string | null; language: string }): Promise<DictionarySense[] | null>;
+  /**
+   * Translate app UI strings from English. `languageName` is the target in English ("Polish").
+   * Items with `plural` are the form for that CLDR plural category. `glossary` holds earlier
+   * translations to stay consistent with. Returns key → text, or null when the request fails.
+   */
+  translateUi?(input: UiTranslationRequest): Promise<Record<string, string> | null>;
+}
+
+export interface UiTranslationRequest {
+  to: string;
+  languageName: string;
+  items: { key: string; source: string; plural: string | null }[];
+  glossary?: Record<string, string>;
 }
 
 const metadataSchema = z.object({
@@ -33,6 +46,10 @@ const translationSchema = z.object({
   inContext: z.string().nullable().describe('translation of the short phrase around the word as used in the sentence'),
 });
 
+const uiSchema = z.object({
+  translations: z.array(z.object({ key: z.string(), text: z.string() })),
+});
+
 const defineSchema = z.object({
   senses: z.array(z.object({ partOfSpeech: z.string(), definitions: z.array(z.string()) })),
 });
@@ -42,11 +59,11 @@ export class AnthropicAi implements AiClient {
   private client = new Anthropic();
   constructor(private model: string) {}
 
-  private async parse<T extends z.ZodType>(schema: T, system: string, content: Anthropic.Beta.BetaContentBlockParam[], effort: 'low' | 'medium' = 'low'): Promise<z.infer<T> | null> {
+  private async parse<T extends z.ZodType>(schema: T, system: string, content: Anthropic.Beta.BetaContentBlockParam[], effort: 'low' | 'medium' = 'low', maxTokens = 4000): Promise<z.infer<T> | null> {
     try {
       const res = await this.client.beta.messages.parse({
         model: this.model,
-        max_tokens: 4000,
+        max_tokens: maxTokens,
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         system,
@@ -112,5 +129,23 @@ export class AnthropicAi implements AiClient {
       `You are a concise monolingual ${languageName(input.language)} dictionary. Give up to 3 senses, the one used in the sentence first. Write definitions in ${languageName(input.language)}.`,
       [{ type: 'text', text: `Word: ${input.word}${input.sentence ? `\nSentence: ${input.sentence}` : ''}` }]);
     return out ? out.senses.map((s) => ({ partOfSpeech: s.partOfSpeech, definitions: s.definitions.map((d) => ({ text: d, examples: [] })) })) : null;
+  }
+
+  async translateUi(input: UiTranslationRequest) {
+    const glossary = input.glossary && Object.keys(input.glossary).length
+      ? `\n\nTerms already translated elsewhere in the app; reuse them for consistency:\n${JSON.stringify(input.glossary)}`
+      : '';
+    const out = await this.parse(uiSchema,
+      `You translate the user interface of Quire, a self-hosted web app for managing and reading ebooks and comics, from English into ${input.languageName} (language code ${input.to}). ` +
+        'Write natural, concise UI text a native speaker would expect in a modern app, with consistent terminology, and the informal or formal address that is usual for apps in that language. ' +
+        'Keep every {placeholder} exactly as written, including the braces; you may move it within the sentence. ' +
+        'Keep product and format names as they are: Quire, Claude, Open Library, Google Books, ComicVine, Metron, Wiktionary, kaikki.org, DeepL, LibreTranslate, EPUB, PDF, CBZ, CBR, OPF, ComicInfo.xml, JSONL, ISBN, Markdown, AI. ' +
+        'Keep symbols such as ·, …, →, % and #, and use the quotation marks that are standard in the target language. ' +
+        'An item with a "plural" field is the form used for that CLDR plural category in the target language, for the number in {count}. ' +
+        'Return one translation for every key you were given, and nothing else.',
+      [{ type: 'text', text: JSON.stringify(input.items.map((i) => (i.plural ? { key: i.key, english: i.source, plural: i.plural } : { key: i.key, english: i.source }))) + glossary }],
+      'low', 16000);
+    if (!out) return null;
+    return Object.fromEntries(out.translations.map((t) => [t.key, t.text]));
   }
 }
