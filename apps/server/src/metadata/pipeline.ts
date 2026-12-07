@@ -321,7 +321,6 @@ export async function processJob(ctx: AppContext, jobId: string, opts: { force?:
 /** Re-run catalogue lookups for an existing book. Fields a person edited stay. */
 export async function refreshBook(ctx: AppContext, userId: string, bookId: string, libraryId?: string): Promise<void> {
   const row = ctx.db.prepare('SELECT * FROM books WHERE id = ?').get(bookId) as BookRow;
-  const file = ctx.storage.abs(row.storage_path);
   const oldMd = JSON.parse(row.metadata) as BookMetadata;
   const oldSources = JSON.parse(row.sources) as Partial<Record<MetadataField, MetadataSource>>;
   const keepMd: BookMetadata = {};
@@ -329,17 +328,7 @@ export async function refreshBook(ctx: AppContext, userId: string, bookId: strin
   for (const [k, s] of Object.entries(oldSources) as [MetadataField, MetadataSource][]) {
     if (s === 'user') { (keepMd as Record<string, unknown>)[k] = oldMd[k]; keepSources[k] = s; }
   }
-  let fileMetadata: BookMetadata = {};
-  let sampleText = '';
-  try {
-    if (row.format === 'epub') { const e = await readEpub(file); fileMetadata = e.metadata; sampleText = e.sampleText; }
-    else if (row.format === 'cbz') fileMetadata = (await readCbz(file)).metadata;
-  } catch { /* keep going with catalogues */ }
-  if (!fileMetadata.language && oldMd.language) fileMetadata.language = oldMd.language;
-  if (!fileMetadata.title) fileMetadata.title = oldMd.title;
-  if (!fileMetadata.authors) fileMetadata.authors = oldMd.authors;
-  const res = await enrich(ctx, { userId, bookId, kind: row.kind, fileName: row.file_name, fileMetadata, sampleText, keep: { metadata: keepMd, sources: keepSources },
-    outputLanguage: libraryLanguage(ctx, userId, bookId, libraryId) });
+  const res = await lookupBook(ctx, userId, row, { metadata: keepMd, sources: keepSources }, libraryLanguage(ctx, userId, bookId, libraryId));
   writeMetadata(ctx.db, bookId, res.metadata, res.sources, res.needsReview);
   const candidates = [...new Set([...(JSON.parse(row.cover_candidates) as string[]), ...res.covers])];
   ctx.db.prepare('UPDATE books SET cover_candidates = ? WHERE id = ?').run(JSON.stringify(candidates), bookId);
@@ -352,6 +341,26 @@ export async function refreshBook(ctx: AppContext, userId: string, bookId: strin
       }
     }
   }
+}
+
+/**
+ * Run the metadata chain for a book that is already in the library, without saving anything.
+ * `keep` is what must stay as it is; only the other fields are looked up.
+ */
+export async function lookupBook(ctx: AppContext, userId: string, row: BookRow,
+  keep: { metadata: BookMetadata; sources: Partial<Record<MetadataField, MetadataSource>> }, outputLanguage: string | null): Promise<Enriched> {
+  const file = ctx.storage.abs(row.storage_path);
+  const oldMd = JSON.parse(row.metadata) as BookMetadata;
+  let fileMetadata: BookMetadata = {};
+  let sampleText = '';
+  try {
+    if (row.format === 'epub') { const e = await readEpub(file); fileMetadata = e.metadata; sampleText = e.sampleText; }
+    else if (row.format === 'cbz') fileMetadata = (await readCbz(file)).metadata;
+  } catch { /* keep going with catalogues */ }
+  if (!fileMetadata.language && oldMd.language) fileMetadata.language = oldMd.language;
+  if (!fileMetadata.title) fileMetadata.title = oldMd.title;
+  if (!fileMetadata.authors) fileMetadata.authors = oldMd.authors;
+  return enrich(ctx, { userId, bookId: row.id, kind: row.kind, fileName: row.file_name, fileMetadata, sampleText, keep, outputLanguage });
 }
 
 /** Simple serial queue so lookups stay gentle on public APIs. */

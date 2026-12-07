@@ -137,7 +137,7 @@ export interface User {
 }
 
 /** Things a group can allow. The built-in Admin group always has all of them. */
-export const PERMISSIONS = ['users.manage', 'settings.manage', 'dictionaries.manage', 'server.view'] as const;
+export const PERMISSIONS = ['users.manage', 'settings.manage', 'dictionaries.manage', 'server.view', 'library.cleanup'] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 export const ADMIN_GROUP_ID = 'admin';
 
@@ -281,3 +281,60 @@ export interface StorageInfo {
 export type DictPackStatus = 'installing' | 'ready' | 'failed';
 export interface DictPack { language: string; status: DictPackStatus; entries: number; source: string; message: string; updatedAt: string }
 export interface DictPacksInfo { packs: DictPack[]; canManage: boolean; downloadTemplate: string | null }
+
+/** What a library cleanup looks for. */
+export const CLEANUP_CHECKS = ['authors', 'series', 'metadata', 'tidy'] as const;
+export type CleanupCheck = (typeof CLEANUP_CHECKS)[number];
+
+/** One name (author or series) as it is written on books in the library. */
+export interface CleanupNameVariant {
+  name: string;
+  /** Books in the library that use this spelling. */
+  books: number;
+  /** Of those, books whose field a person edited by hand: they are left alone. */
+  locked: number;
+}
+
+/** A change to one field of one book. */
+export interface CleanupFieldChange {
+  field: MetadataField;
+  from: BookMetadata[MetadataField] | null;
+  to: BookMetadata[MetadataField] | null;
+  /** Where the new value comes from; it becomes the field's source when applied. */
+  source: MetadataSource;
+  /** missing: the field was empty; tidy: formatting fix; language: rewritten into the library's language. */
+  reason: 'missing' | 'tidy' | 'language';
+}
+
+export type CleanupSuggestion =
+  | { id: string; kind: 'authors' | 'series'; canonical: string; variants: CleanupNameVariant[]; byAi: boolean; createdAt: string }
+  | {
+    id: string; kind: 'book'; createdAt: string;
+    book: { id: string; title: string; authors: string[]; kind: BookKind; hasCover: boolean; coverVersion: number };
+    changes: CleanupFieldChange[];
+    /** A cover found for a book that has none. */
+    cover: string | null;
+  };
+
+export type CleanupRunStatus = 'running' | 'done' | 'failed';
+
+export interface CleanupRun {
+  status: CleanupRunStatus;
+  checks: CleanupCheck[];
+  usedAi: boolean;
+  /** Books whose details were looked up in this run. */
+  booksChecked: number;
+  /** Books with missing details still waiting for a later run. */
+  booksLeft: number;
+  /** Translatable reason when the run failed. */
+  message: MessagePart | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface CleanupState {
+  run: CleanupRun | null;
+  suggestions: CleanupSuggestion[];
+  /** Claude can be used here: a key is set, the server is online, and the person hasn't turned AI off. */
+  aiAvailable: boolean;
+}

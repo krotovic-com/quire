@@ -27,6 +27,7 @@ const PATHS: Record<string, string> = {
   down: 'M6 9l6 6 6-6',
   fullscreen: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   type: 'M4 7V5h16v2M9 19h6M12 5v14',
+  sparkle: 'M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8zM19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z',
 };
 
 export function Icon({ name, size = 18, stroke = 2, label }: { name: keyof typeof PATHS | string; size?: number; stroke?: number; label?: string }) {

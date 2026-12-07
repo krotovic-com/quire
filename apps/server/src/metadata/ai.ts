@@ -16,6 +16,20 @@ export interface AiClient {
    * translations to stay consistent with. Returns key → text, or null when the request fails.
    */
   translateUi?(input: UiTranslationRequest): Promise<Record<string, string> | null>;
+  /**
+   * Find spellings of the same author (or series) in a library's list of names, and the one
+   * spelling to keep for each. `language` is the library's metadata language (ISO 639-1).
+   * Returns only groups that need a change, or null when the request fails.
+   */
+  groupNames?(input: NameGroupingRequest): Promise<{ canonical: string; variants: string[] }[] | null>;
+}
+
+export interface NameGroupingRequest {
+  kind: 'authors' | 'series';
+  names: { name: string; books: number }[];
+  /** Groups simple rules already found; to confirm, extend or correct. */
+  found: { canonical: string; variants: string[] }[];
+  language?: string;
 }
 
 export interface UiTranslationRequest {
@@ -48,6 +62,13 @@ const translationSchema = z.object({
 
 const uiSchema = z.object({
   translations: z.array(z.object({ key: z.string(), text: z.string() })),
+});
+
+const groupSchema = z.object({
+  groups: z.array(z.object({
+    canonical: z.string().describe('the one spelling to keep'),
+    variants: z.array(z.string()).describe('names from the list, copied exactly, that are this same person or series'),
+  })),
 });
 
 const defineSchema = z.object({
@@ -150,5 +171,20 @@ export class AnthropicAi implements AiClient {
       'low', 16000);
     if (!out) return null;
     return Object.fromEntries(out.translations.map((t) => [t.key, t.text]));
+  }
+
+  async groupNames(input: NameGroupingRequest) {
+    const what = input.kind === 'authors' ? 'author' : 'series';
+    const lang = languageName(input.language ?? 'en');
+    const out = await this.parse(groupSchema,
+      `You clean up the ${what} names of a personal ebook and comic library. You get every ${what} name used in the library with how many books use it, and groups simple rules already found. ` +
+        `Return the groups of names that refer to the same ${input.kind === 'authors' ? 'real person' : 'series'}: spelling and transliteration variants, initials versus full given names, "Last, First" order, missing or extra diacritics, typos, ` +
+        (input.kind === 'authors' ? 'pen names only when they are written as the same name. Never join different people who share a surname, and never join co-authors written as one name. ' : 'a series name with and without a leading article or a word like "series" or "saga". Never join a series with its spin-off or sub-series. ') +
+        `For each group pick the canonical spelling: the commonly used form, with correct diacritics and capitalisation, given names first, initials written "J. R. R.". The library's metadata language is ${lang}; when the variants are transliterations, prefer the established ${lang} form if one of them is it. ` +
+        'Do not translate names that have only one spelling in the list. A group may hold a single name only when that name is clearly badly written (all capitals, "Last, First", unspaced initials). ' +
+        'Copy variants exactly as listed. Leave out names that need no change. Drop any of the given groups that are wrong.',
+      [{ type: 'text', text: JSON.stringify({ names: input.names, found: input.found }) }],
+      'medium', 16000);
+    return out ? out.groups : null;
   }
 }

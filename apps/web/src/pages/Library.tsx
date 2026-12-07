@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import type { Book } from '@quire/shared';
+import { can } from '@quire/shared';
 import { api, type BookQuery } from '../lib/api';
 import { useIsMobile, useLibraries, useLocalStorage, useMe } from '../lib/hooks';
 import { Cover } from '../components/Cover';
@@ -87,6 +88,7 @@ export function LibraryPage() {
             )}
             <span>{library ? `${shared ? t('library.sharedWith', { count: library.memberCount - 1 }) : t('library.onlyYou')} · ` : ''}{books.data ? t('library.titles', { count: books.data.total }) : '…'}</span>
             {library && <button className="btn sm" onClick={openShare}><Icon name="share" size={15} /> {t('share.share')}</button>}
+            {library && library.role !== 'reader' && can(me.data, 'library.cleanup') && <Link className="btn sm" to={`/library/${library.id}/cleanup`}><Icon name="sparkle" size={15} /> {t('cleanup.button')}</Link>}
             {library?.role === 'owner' && <button className="icon-btn sm" aria-label={t('library.settings')} onClick={() => setSheet('settings')}><Icon name="more" /></button>}
           </div>
         </div>
