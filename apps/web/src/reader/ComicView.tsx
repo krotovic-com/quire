@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
+import type React from 'react';
 import type { PresetSettings } from '@quire/shared';
 import { THEME_COLORS } from '@quire/shared';
 import { pageUrl } from '../lib/api';
@@ -19,25 +20,18 @@ interface Props {
 export const ComicView = forwardRef<ComicHandle, Props>(function ComicView({ bookId, count, page, settings, onPage, onTapCenter }, ref) {
   const tr = useT();
   const scroller = useRef<HTMLDivElement>(null);
-  const img = useRef<HTMLImageElement>(null);
+  // The current page sits between its neighbours on a track; a swipe slides the track, so the next page comes in under the finger.
+  const track = useRef<HTMLDivElement>(null);
   const touch = useRef<{ x: number; y: number; t: number; mode: 'swipe' | 'other' | null } | null>(null);
   // Swipes, then the click that follows a touch, must not also count as a tap.
   const swiped = useRef(0);
-  const slider = useRef(pageSlider(() => img.current)).current;
+  const slider = useRef(pageSlider(() => track.current)).current;
   const go = (n: number) => onPage(Math.max(0, Math.min(count - 1, n)));
   const canGo = (dir: -1 | 1) => (dir > 0 ? page < count - 1 : page > 0);
-  // Resolves once the new page has been rendered (and its image decoded where we can tell).
-  const pending = useRef<{ offset: number; done: (moved: boolean) => void } | null>(null);
+  // After a swipe the neighbour that slid in becomes the current page: put the track back without animating.
   useLayoutEffect(() => {
-    const p = pending.current;
-    if (!p) return;
-    pending.current = null;
-    const el = img.current;
-    // Park the new page off to the side before it is painted; the slider brings it in.
-    if (el) { el.style.transition = 'none'; el.style.transform = `translate3d(${p.offset}px,0,0)`; }
-    const done = p.done;
-    if (!el || el.complete) done(true);
-    else { const fin = () => done(true); el.addEventListener('load', fin, { once: true }); el.addEventListener('error', fin, { once: true }); setTimeout(fin, 800); }
+    const el = track.current;
+    if (el) { el.style.transition = 'none'; el.style.transform = ''; }
   }, [page]);
   useImperativeHandle(ref, () => ({ next: () => go(page + 1), prev: () => go(page - 1), goTo: go }));
 
@@ -59,8 +53,13 @@ export const ComicView = forwardRef<ComicHandle, Props>(function ComicView({ boo
 
   const t = THEME_COLORS[settings.theme];
   const fitPage = settings.comicFit === 'page';
+  const align = fitPage ? 'center' : 'flex-start';
+  const slot = (n: number): React.CSSProperties => ({
+    position: n === page ? 'relative' : 'absolute', top: 0, left: `${(n - page) * 100}%`, width: '100%', height: fitPage ? '100%' : undefined,
+    display: 'flex', justifyContent: 'center', alignItems: align,
+  });
   return (
-    <div ref={scroller} style={{ flex: 1, minHeight: 0, overflow: fitPage ? 'hidden' : 'auto', background: t.page, display: 'flex', justifyContent: 'center', alignItems: fitPage ? 'center' : 'flex-start', touchAction: fitPage ? 'pinch-zoom' : 'pan-y pinch-zoom' }}
+    <div ref={scroller} style={{ flex: 1, minHeight: 0, overflowX: 'hidden', overflowY: fitPage ? 'hidden' : 'auto', background: t.page, display: 'flex', justifyContent: 'center', alignItems: align, touchAction: fitPage ? 'pinch-zoom' : 'pan-y pinch-zoom' }}
       onClick={(e) => {
         if (Date.now() - swiped.current < 500) return;
         const r = e.currentTarget.getBoundingClientRect();
@@ -85,14 +84,20 @@ export const ComicView = forwardRef<ComicHandle, Props>(function ComicView({ boo
         if (!s || !p || s.mode !== 'swipe') return;
         swiped.current = Date.now();
         e.preventDefault();
-        const dir = swipeDirection(p.clientX - s.x, Date.now() - s.t, e.currentTarget.clientWidth);
+        const width = e.currentTarget.clientWidth;
+        const dir = swipeDirection(p.clientX - s.x, Date.now() - s.t, width);
         if (!dir || !canGo(dir)) { slider.reset(); return; }
         const target = page + dir;
-        const width = e.currentTarget.clientWidth;
-        void slider.turn(dir, width, () => new Promise<boolean>((resolve) => { pending.current = { offset: dir * width, done: resolve }; go(target); }));
+        void slider.slideTo(-dir * width).then(() => go(target));
       }}>
-      <img ref={img} key={page} src={pageUrl(bookId, page)} alt={tr('reader.pageOf', { page: page + 1, total: count })} draggable={false}
-        style={fitPage ? { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' } : { width: `min(100%, ${Math.max(settings.measure, 900)}px)`, height: 'auto' }} />
+      <div ref={track} style={{ position: 'relative', width: '100%', height: fitPage ? '100%' : undefined, willChange: 'transform' }}>
+        {[page - 1, page, page + 1].filter((n) => n >= 0 && n < count).map((n) => (
+          <div key={n} style={slot(n)} aria-hidden={n !== page || undefined}>
+            <img src={pageUrl(bookId, n)} alt={n === page ? tr('reader.pageOf', { page: page + 1, total: count }) : ''} draggable={false}
+              style={fitPage ? { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' } : { width: `min(100%, ${Math.max(settings.measure, 900)}px)`, height: 'auto' }} />
+          </div>
+        ))}
+      </div>
     </div>
   );
 });

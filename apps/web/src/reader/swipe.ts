@@ -42,6 +42,12 @@ export function pageSlider(el: () => HTMLElement | null | undefined) {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   return {
     drag: (x: number) => set(x),
+    /** Animate to an offset and resolve when there. */
+    slideTo: async (x: number) => {
+      const animate = !reducedMotion();
+      set(x, animate ? TURN_MS : 0);
+      if (animate) await wait(TURN_MS);
+    },
     reset: () => set(0, reducedMotion() ? 0 : TURN_MS),
     async turn(side: -1 | 1, width: number, turn: () => Promise<boolean>) {
       const animate = !reducedMotion();
