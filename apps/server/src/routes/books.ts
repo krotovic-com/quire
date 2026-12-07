@@ -6,7 +6,7 @@ import type { AppContext } from '../context.js';
 import { requireUser } from '../lib/auth.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { sendFile } from '../lib/sendFile.js';
-import { acceptReview, addToLibrary, editMetadata, getBook, listBooks, removeFromLibrary, requireBook, setProgress } from '../services/books.js';
+import { acceptReview, addToLibrary, editMetadata, getBook, listBooks, listGroups, metadataValues, removeFromLibrary, type ListQuery, requireBook, setProgress } from '../services/books.js';
 import { setBookOverride } from '../services/presets.js';
 import { requireRole } from '../services/libraries.js';
 import { refreshBook } from '../metadata/pipeline.js';
@@ -35,19 +35,30 @@ export function bookRoutes(app: FastifyInstance, ctx: AppContext) {
   const { db } = ctx;
   const pageCache = new Map<string, string[]>();
 
-  app.get<{ Querystring: Record<string, string | undefined> }>('/api/books', async (req) => {
-    const q = req.query;
-    return listBooks(db, requireUser(req).id, {
-      libraryId: q.libraryId || undefined,
-      q: q.q,
-      kind: q.kind === 'book' || q.kind === 'comic' ? q.kind : undefined,
-      status: q.status === 'unread' || q.status === 'reading' || q.status === 'finished' ? q.status : undefined,
-      language: q.language || undefined,
-      sort: (['added', 'title', 'author', 'recent'] as const).find((s) => s === q.sort),
-      limit: q.limit ? Number(q.limit) : undefined,
-      offset: q.offset ? Number(q.offset) : undefined,
-    });
+  const listQuery = (q: Record<string, string | undefined>): ListQuery => ({
+    libraryId: q.libraryId || undefined,
+    q: q.q,
+    kind: q.kind === 'book' || q.kind === 'comic' ? q.kind : undefined,
+    status: q.status === 'unread' || q.status === 'reading' || q.status === 'finished' ? q.status : undefined,
+    language: q.language || undefined,
+    sort: (['added', 'title', 'author', 'recent'] as const).find((s) => s === q.sort),
+    limit: q.limit ? Number(q.limit) : undefined,
+    offset: q.offset ? Number(q.offset) : undefined,
+    author: q.author,
+    series: q.series,
+    without: q.without === 'author' || q.without === 'series' ? q.without : undefined,
   });
+
+  app.get<{ Querystring: Record<string, string | undefined> }>('/api/books', async (req) => listBooks(db, requireUser(req).id, listQuery(req.query)));
+
+  app.get<{ Querystring: Record<string, string | undefined> }>('/api/books/groups', async (req) => {
+    const by = req.query.by;
+    if (by !== 'author' && by !== 'series') throw badRequest('Unknown grouping.');
+    return listGroups(db, requireUser(req).id, by, listQuery(req.query));
+  });
+
+  app.get<{ Querystring: { libraryId?: string } }>('/api/books/metadata-values', async (req) =>
+    metadataValues(db, requireUser(req).id, req.query.libraryId || undefined));
 
   app.get<{ Params: IdParams }>('/api/books/:id', async (req) => getBook(db, requireUser(req).id, req.params.id));
 

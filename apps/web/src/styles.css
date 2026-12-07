@@ -237,3 +237,19 @@ textarea.input { height: auto; min-height: 120px; padding: 10px 12px; line-heigh
   .cleanup-change .v { border-bottom: 0; }
   .cleanup-change .s { justify-content: flex-start !important; }
 }
+
+/* Library grouped by author / series */
+.group-tile .stack-covers { position: relative; aspect-ratio: 2 / 3; margin: 10px 14px 0 0; }
+.group-tile .stack-covers > .cover { position: absolute; inset: 0; }
+.group-tile .stack-covers > .cover:nth-child(1) { z-index: 3; }
+.group-tile .stack-covers > .cover:nth-child(2) { z-index: 2; transform: translate(7px, -5px) scale(.97); opacity: .9; }
+.group-tile .stack-covers > .cover:nth-child(3) { z-index: 1; transform: translate(14px, -10px) scale(.94); opacity: .75; }
+.group-tile .stack-covers .badge { display: none; }
+.group-tile .stack-covers .cover:first-child .badge { display: inline-flex; }
+
+/* Autocomplete in the metadata editor */
+.combo { position: relative; }
+.combo-list { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; background: var(--white); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 8px 24px rgba(21,22,26,.14); max-height: 220px; overflow-y: auto; }
+.combo-list li { padding: 8px 10px; border-radius: 6px; color: var(--ink); font-size: 14px; cursor: pointer; }
+.combo-list li[aria-selected='true'] { background: var(--indigo-soft); color: var(--indigo-dark); }
+.combo-list mark { background: none; color: inherit; font-weight: 700; }
