@@ -5,7 +5,7 @@ import { HIGHLIGHT_COLORS, THEME_COLORS } from '@quire/shared';
 import { readerCss } from './readerCss';
 import { wordAtPoint, type WordHit } from './textAt';
 import { FontReadyView } from './fontReadyView';
-import { classifyGesture, dragOffset, pageSlider, swipeDirection, zoomedIn } from './swipe';
+import { TURN_MS, classifyGesture, dragOffset, pageSlider, reducedMotion, swipeDirection, zoomedIn } from './swipe';
 
 export interface EpubHandle {
   next(): void;
@@ -148,6 +148,41 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
       return dir > 0 ? !l?.atEnd : !l?.atStart;
     };
 
+    // Within a chapter, every page is already laid out side by side in epub.js's scroll container,
+    // so a swipe scrolls it: the next page slides in under the finger like a real page.
+    type Manager = { container?: HTMLElement; layout?: { delta: number }; ignore?: boolean };
+    const manager = () => (rendition as unknown as { manager?: Manager }).manager;
+    /** Move the container without epub.js treating it as a new reading position. */
+    const scrollTo = (m: Manager, left: number) => {
+      const c = m.container!;
+      const max = c.scrollWidth - c.offsetWidth;
+      const x = Math.round(Math.max(0, Math.min(max, left)));
+      if (c.scrollLeft === x) return;
+      m.ignore = true;
+      c.scrollLeft = x;
+    };
+    /** Is the page in that direction (1 forward, -1 back) part of the chapter on screen? */
+    const pageInChapter = (m: Manager | undefined, from: number, dir: -1 | 1) => {
+      const c = m?.container;
+      const delta = m?.layout?.delta;
+      if (!c || !delta || rtl()) return false;
+      return dir > 0 ? from + c.offsetWidth + delta <= c.scrollWidth + 1 : from > 0;
+    };
+    let scrollAnim = 0;
+    const animateScroll = (m: Manager, to: number) => new Promise<void>((resolve) => {
+      cancelAnimationFrame(scrollAnim);
+      const c = m.container!;
+      const from = c.scrollLeft;
+      const ms = reducedMotion() ? 0 : Math.max(120, Math.min(TURN_MS + 60, (Math.abs(to - from) / Math.max(c.offsetWidth, 1)) * 320));
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const k = ms ? Math.min(1, (now - t0) / ms) : 1;
+        scrollTo(m, from + (to - from) * (1 - Math.pow(1 - k, 3)));
+        if (k < 1) scrollAnim = requestAnimationFrame(step); else resolve();
+      };
+      scrollAnim = requestAnimationFrame(step);
+    });
+
     const attachGestures = (contents: Contents) => {
       const doc = contents.document;
       const win = contents.window;
@@ -248,15 +283,16 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
       });
       // Touch: the page follows the finger, then turns (or springs back) on release.
       // screenX, not clientX: the iframe itself moves with the page, so its own coordinates would drift.
-      let swipe: { x: number; y: number; t: number; mode: 'swipe' | 'other' | null } | null = null;
+      let swipe: { x: number; y: number; t: number; mode: 'swipe' | 'other' | null; base: number } | null = null;
       const swipeDx = (from: { x: number }, t: Touch) => (rtl() ? from.x - t.screenX : t.screenX - from.x);
       doc.addEventListener('touchstart', (e) => {
         const t = e.touches[0];
-        swipe = e.touches.length === 1 && t && !zoomedIn() ? { x: t.screenX, y: t.screenY, t: Date.now(), mode: null } : null;
+        cancelAnimationFrame(scrollAnim);
+        swipe = e.touches.length === 1 && t && !zoomedIn() ? { x: t.screenX, y: t.screenY, t: Date.now(), mode: null, base: manager()?.container?.scrollLeft ?? 0 } : null;
       }, { passive: true });
       doc.addEventListener('touchmove', (e) => {
         const t = e.touches[0];
-        if (!swipe || !t || e.touches.length > 1) { if (swipe?.mode === 'swipe') slider.reset(); swipe = null; return; }
+        if (!swipe || !t || e.touches.length > 1) { if (swipe?.mode === 'swipe') springBack(swipe); swipe = null; return; }
         const dx = t.screenX - swipe.x;
         if (!swipe.mode) {
           swipe.mode = classifyGesture(dx, t.screenY - swipe.y);
@@ -267,16 +303,40 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
         if (swipe.mode !== 'swipe') return;
         e.preventDefault(); // no native scrolling or back-swipe while we move the page
         const dir = swipeDx(swipe, t) < 0 ? 1 : -1;
-        slider.drag(dragOffset(dx, canTurn(dir)));
+        const m = manager();
+        if (pageInChapter(m, swipe.base, dir)) {
+          slider.drag(0);
+          scrollTo(m!, swipe.base - Math.max(-m!.layout!.delta, Math.min(m!.layout!.delta, dx)));
+        } else {
+          if (m?.container) scrollTo(m, swipe.base);
+          slider.drag(dragOffset(dx, canTurn(dir)));
+        }
       }, { passive: false });
+      const springBack = (s: { base: number }) => {
+        const m = manager();
+        if (m?.container && m.container.scrollLeft !== s.base) void animateScroll(m, s.base);
+        slider.reset();
+      };
       const endSwipe = (e: TouchEvent) => {
         const s = swipe;
         swipe = null;
         if (s?.mode !== 'swipe') return;
         const t = e.changedTouches[0];
-        if (!t || e.type === 'touchcancel') { slider.reset(); return; }
+        if (!t || e.type === 'touchcancel') { springBack(s); return; }
         const width = host.current?.parentElement?.clientWidth ?? win.innerWidth;
         const dir = swipeDirection(swipeDx(s, t), Date.now() - s.t, width);
+        const m = manager();
+        const scrolled = m?.container ? m.container.scrollLeft - s.base : 0;
+        if (m && scrolled) {
+          // The finger was scrolling within the chapter: finish (or undo) that scroll, then let epub.js take the page turn.
+          if (dir && Math.sign(scrolled) === dir) {
+            void animateScroll(m, s.base + dir * m.layout!.delta).then(() => {
+              scrollTo(m, s.base);
+              void (dir > 0 ? rendition.next() : rendition.prev());
+            });
+          } else springBack(s);
+          return;
+        }
         if (dir && canTurn(dir)) swipeTurn(dir); else slider.reset();
       };
       doc.addEventListener('touchend', endSwipe);
@@ -357,6 +417,7 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
       ro.disconnect();
       window.clearTimeout(rt);
       window.removeEventListener('keydown', onWinKey);
+      cancelAnimationFrame(scrollAnim);
       rendition.destroy();
       book.destroy();
     };
