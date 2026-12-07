@@ -76,6 +76,19 @@ export const en = {
   'sort.recent': 'Sort: Recently read',
   'sort.title': 'Sort: Title',
   'sort.author': 'Sort: Author',
+  'group.label': 'Group',
+  'group.none': 'Group: None',
+  'group.author': 'Group: Author',
+  'group.series': 'Group: Series',
+  'group.noAuthor': 'Unknown author',
+  'group.noSeries': 'Not in a series',
+  'group.allAuthors': 'All authors',
+  'group.allSeries': 'All series',
+  'group.finishedOf': '{finished} of {count} read',
+  'group.groupsAuthors#one': '{count} author',
+  'group.groupsAuthors#other': '{count} authors',
+  'group.groupsSeries#one': '{count} series',
+  'group.groupsSeries#other': '{count} series',
 
   // Libraries
   'library.new': 'New library',
@@ -136,6 +149,7 @@ export const en = {
   'book.languageValue': '{language} ({code}) · used for dictionary and translation',
   'book.editDetails': 'Edit details',
   'book.commaSeparated': '(comma separated)',
+  'book.suggestions': 'Suggestions',
   'book.offlineRemoved': 'Removed from this device',
   'book.offlineSaved': 'Saved on this device for reading offline',
   'book.refreshed': 'Details refreshed',
@@ -660,4 +674,5 @@ export const en = {
   'serverError.cleanupName': 'Name must be 1–200 characters.',
   'serverError.suggestionNotFound': 'Suggestion not found',
   'serverError.cleanupForbidden': 'You are not allowed to clean up libraries.',
+  'serverError.unknownGrouping': 'Unknown grouping.',
 };

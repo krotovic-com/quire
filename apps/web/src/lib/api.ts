@@ -1,7 +1,7 @@
 import type {
   AdminSettings, UiMessagesResponse, CleanupCheck, CleanupState, MetadataField, ManagedUser, ServiceConfig, UserGroup, Permission,
   DictPack, DictPacksInfo, Highlight, HighlightColor, HighlightWithBook, SessionInfo, StorageInfo,
-  Book, BookMetadata, Library, LibraryInvite, LibraryMember, LibraryRole, LookupResult, Preset, PresetSettings, ServerInfo, UploadJob, User, UserSettings,
+  Book, BookGroup, BookMetadata, GroupBy, MetadataValues, Library, LibraryInvite, LibraryMember, LibraryRole, LookupResult, Preset, PresetSettings, ServerInfo, UploadJob, User, UserSettings,
 } from '@quire/shared';
 
 export class ApiError extends Error {
@@ -22,7 +22,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return data as T;
 }
 
-export interface BookQuery { libraryId?: string; q?: string; kind?: 'book' | 'comic'; status?: 'unread' | 'reading' | 'finished'; language?: string; sort?: 'added' | 'title' | 'author' | 'recent'; limit?: number }
+export interface BookQuery { libraryId?: string; q?: string; kind?: 'book' | 'comic'; status?: 'unread' | 'reading' | 'finished'; language?: string; sort?: 'added' | 'title' | 'author' | 'recent'; limit?: number; author?: string; series?: string; without?: 'author' | 'series' }
 export interface WordEntry { id: string; bookId: string | null; word: string; language: string; sentence: string | null; translation: string | null; createdAt: string }
 
 const qs = (o: object) => {
@@ -53,6 +53,8 @@ export const api = {
   acceptInvite: (token: string) => req<Library>('POST', `/api/invites/${token}/accept`),
 
   books: (q: BookQuery) => req<{ items: Book[]; total: number; languages: string[] }>('GET', `/api/books${qs(q)}`),
+  bookGroups: (by: GroupBy, q: BookQuery) => req<{ groups: BookGroup[]; total: number }>('GET', `/api/books/groups${qs({ ...q, by })}`),
+  metadataValues: (libraryId?: string) => req<MetadataValues>('GET', `/api/books/metadata-values${qs({ libraryId })}`),
   book: (id: string) => req<Book>('GET', `/api/books/${id}`),
   editBook: (id: string, metadata: Partial<Record<keyof BookMetadata, unknown>>) => req<Book>('PATCH', `/api/books/${id}`, { metadata }),
   acceptReview: (id: string) => req<Book>('POST', `/api/books/${id}/accept-review`),

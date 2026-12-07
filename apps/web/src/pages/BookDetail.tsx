@@ -1,16 +1,21 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Book, BookMetadata, MessageKey, MetadataField } from '@quire/shared';
+import type { Book, BookMetadata, MessageKey, MetadataField, MetadataValues } from '@quire/shared';
 import { LANGUAGES } from '@quire/shared';
 import { api, highlightsExportUrl, fileUrl } from '../lib/api';
 import { formatBytes, useLibraries, usePresets } from '../lib/hooks';
 import { isOffline, offlineSupported, removeOffline, saveOffline } from '../lib/offline';
 import { HIGHLIGHT_COLORS } from '@quire/shared';
+import { Autocomplete } from '../components/Autocomplete';
 import { Cover } from '../components/Cover';
+import { groupHref } from './Library';
 import { Icon } from '../components/Icon';
 import { Dialog, ErrorText, SourceBadge, useToast } from '../components/ui';
 import { displayLanguage, useI18n, type T } from '../lib/i18n';
+
+/** Fields that suggest values used in other books, and where the values come from. */
+const SUGGEST: Partial<Record<MetadataField, keyof MetadataValues>> = { authors: 'authors', series: 'series', publisher: 'publisher', subjects: 'subjects' };
 
 const FIELDS: { key: MetadataField; list?: boolean; long?: boolean }[] = [
   { key: 'title' },
@@ -38,6 +43,7 @@ const show = (t: T, lang: string, md: BookMetadata, k: MetadataField): string =>
 function EditDialog({ book, onClose }: { book: Book; onClose: () => void }) {
   const { t, lang } = useI18n();
   const qc = useQueryClient();
+  const values = useQuery({ queryKey: ['books', 'metadataValues'], queryFn: () => api.metadataValues(), staleTime: 60_000 });
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries(FIELDS.map((f) => [f.key, f.list ? ((book.metadata[f.key] as string[] | undefined) ?? []).join(', ') : String(book.metadata[f.key] ?? '')])));
   const save = useMutation({
@@ -63,6 +69,8 @@ function EditDialog({ book, onClose }: { book: Book; onClose: () => void }) {
                 <option value="">{t('common.unknown')}</option>
                 {Object.keys(LANGUAGES).map((c) => <option key={c} value={c}>{displayLanguage(c, lang)} ({c})</option>)}
               </select>
+            ) : SUGGEST[f.key] ? (
+              <Autocomplete value={draft[f.key]!} list={f.list} options={values.data?.[SUGGEST[f.key]!] ?? []} onChange={(v) => setDraft((d) => ({ ...d, [f.key]: v }))} />
             ) : f.long ? (
               <textarea className="input" value={draft[f.key]} onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} />
             ) : (
@@ -192,7 +200,11 @@ export function BookPage() {
             {FIELDS.filter((f) => f.key !== 'description' && f.key !== 'title' && (md[f.key] !== undefined || ['series', 'isbn', 'language', 'publisher'].includes(f.key))).map((f) => (
               <div key={f.key} style={{ display: 'contents' }}>
                 <div className="k">{fieldLabel(t, f.key)}</div>
-                <div className="v">{show(t, lang, md, f.key)}</div>
+                <div className="v">
+                  {f.key === 'authors' && md.authors?.length ? md.authors.map((a, i) => <span key={a}>{i > 0 && ', '}<Link to={groupHref(undefined, 'author', a)}>{a}</Link></span>)
+                    : f.key === 'series' && md.series ? <Link to={groupHref(undefined, 'series', md.series)}>{md.series}</Link>
+                    : show(t, lang, md, f.key)}
+                </div>
                 <div className="s">{md[f.key] !== undefined && <SourceBadge source={b.needsReview.includes(f.key) ? 'ai' : b.sources[f.key]} />}</div>
               </div>
             ))}

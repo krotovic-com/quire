@@ -1,4 +1,4 @@
-import type { Book, BookFormat, BookKind, BookMetadata, MetadataField, MetadataSource } from '@quire/shared';
+import type { Book, BookFormat, BookGroup, GroupBy, MetadataValues, BookKind, BookMetadata, MetadataField, MetadataSource } from '@quire/shared';
 import type { DB } from '../db/index.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { nowIso } from '../lib/ids.js';
@@ -56,9 +56,16 @@ export function toBook(db: DB, userId: string, row: BookRow, access = bookAccess
 export interface ListQuery {
   libraryId?: string; q?: string; kind?: BookKind; status?: 'unread' | 'reading' | 'finished'; language?: string;
   sort?: 'added' | 'title' | 'author' | 'recent'; limit?: number; offset?: number;
+  /** Only books by this author (exact name). */
+  author?: string;
+  /** Only books in this series (exact name); sorted by number in series. */
+  series?: string;
+  /** Only books with no author / no series. */
+  without?: 'author' | 'series';
 }
 
-export function listBooks(db: DB, userId: string, query: ListQuery): { items: Book[]; total: number; languages: string[] } {
+/** WHERE clauses shared by the book list and the grouped view. */
+function bookFilters(db: DB, userId: string, query: ListQuery) {
   const where: string[] = [];
   const args: unknown[] = [userId];
   if (query.libraryId) {
@@ -81,18 +88,73 @@ export function listBooks(db: DB, userId: string, query: ListQuery): { items: Bo
     const like = `%${query.q.trim().replace(/[%_]/g, '')}%`;
     args.push(like, like);
   }
-  const order = {
+  if (query.author !== undefined) { where.push("EXISTS (SELECT 1 FROM json_each(b.metadata, '$.authors') WHERE value = ?)"); args.push(query.author); }
+  if (query.series !== undefined) { where.push("json_extract(b.metadata, '$.series') = ?"); args.push(query.series); }
+  if (query.without === 'author') where.push("COALESCE(json_array_length(b.metadata, '$.authors'), 0) = 0");
+  if (query.without === 'series') where.push("COALESCE(json_extract(b.metadata, '$.series'), '') = ''");
+  const from = `FROM books b LEFT JOIN reading_progress p ON p.book_id = b.id AND p.user_id = ? WHERE ${where.join(' AND ')}`;
+  const scopeFrom = `FROM books b LEFT JOIN reading_progress p ON p.book_id = b.id AND p.user_id = ? WHERE ${scopeWhere.join(' AND ')}`;
+  return { from, args, scopeFrom, scopeArgs };
+}
+
+export function listBooks(db: DB, userId: string, query: ListQuery): { items: Book[]; total: number; languages: string[] } {
+  const { from, args, scopeFrom, scopeArgs } = bookFilters(db, userId, query);
+  const bySeries = "CAST(json_extract(b.metadata, '$.seriesIndex') AS REAL) IS NULL, CAST(json_extract(b.metadata, '$.seriesIndex') AS REAL) ASC";
+  const order = query.series !== undefined ? `${bySeries}, b.title_sort ASC` : {
     added: 'b.created_at DESC',
     title: 'b.title_sort ASC',
     author: "json_extract(b.metadata, '$.authors[0]') ASC, b.title_sort ASC",
     recent: 'p.updated_at IS NULL, p.updated_at DESC, b.created_at DESC',
   }[query.sort ?? 'added'];
-  const from = `FROM books b LEFT JOIN reading_progress p ON p.book_id = b.id AND p.user_id = ? WHERE ${where.join(' AND ')}`;
   const total = (db.prepare(`SELECT COUNT(*) AS n ${from}`).get(...args) as { n: number }).n;
   const rows = db.prepare(`SELECT b.* ${from} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, Math.min(query.limit ?? 200, 500), query.offset ?? 0) as BookRow[];
-  const languages = (db.prepare(`SELECT DISTINCT b.language FROM books b LEFT JOIN reading_progress p ON p.book_id = b.id AND p.user_id = ? WHERE ${scopeWhere.join(' AND ')} AND b.language IS NOT NULL ORDER BY b.language`)
+  const languages = (db.prepare(`SELECT DISTINCT b.language ${scopeFrom} AND b.language IS NOT NULL ORDER BY b.language`)
     .all(...scopeArgs) as { language: string }[]).map((r) => r.language);
   return { items: rows.map((r) => toBook(db, userId, r)), total, languages };
+}
+
+/**
+ * Books matching the filters, grouped by author or series. A book with two authors is in both
+ * authors' groups. `name: null` is the group of books without an author / series.
+ * Each group carries up to three books (most recently added first) for its cover stack.
+ */
+export function listGroups(db: DB, userId: string, by: GroupBy, query: ListQuery): { groups: BookGroup[]; total: number } {
+  const { from, args } = bookFilters(db, userId, query);
+  const rows = db.prepare(`SELECT b.*, p.percent AS read_percent ${from} ORDER BY b.created_at DESC`).all(...args) as (BookRow & { read_percent: number | null })[];
+  const groups = new Map<string | null, { rows: typeof rows; finished: number }>();
+  for (const r of rows) {
+    const md = JSON.parse(r.metadata) as BookMetadata;
+    const names = by === 'author' ? [...new Set((md.authors ?? []).map((a) => a.trim()).filter(Boolean))] : md.series?.trim() ? [md.series] : [];
+    for (const name of names.length ? names : [null]) {
+      const g = groups.get(name) ?? { rows: [], finished: 0 };
+      g.rows.push(r);
+      if ((r.read_percent ?? 0) >= 0.99) g.finished++;
+      groups.set(name, g);
+    }
+  }
+  return {
+    total: rows.length,
+    groups: [...groups].map(([name, g]) => ({ name, count: g.rows.length, finished: g.finished, books: g.rows.slice(0, 3).map((r) => toBook(db, userId, r)) })),
+  };
+}
+
+/** Distinct values used in the books a user can see, most used first, for autocomplete in the editor. */
+export function metadataValues(db: DB, userId: string, libraryId?: string): MetadataValues {
+  const { from, args } = bookFilters(db, userId, { libraryId });
+  const counts = { authors: new Map<string, number>(), series: new Map<string, number>(), publisher: new Map<string, number>(), subjects: new Map<string, number>() };
+  const bump = (m: Map<string, number>, v: unknown) => {
+    if (typeof v !== 'string' || !v.trim()) return;
+    m.set(v.trim(), (m.get(v.trim()) ?? 0) + 1);
+  };
+  for (const r of db.prepare(`SELECT b.metadata ${from}`).all(...args) as { metadata: string }[]) {
+    const md = JSON.parse(r.metadata) as BookMetadata;
+    new Set(md.authors ?? []).forEach((a) => bump(counts.authors, a));
+    new Set(md.subjects ?? []).forEach((s) => bump(counts.subjects, s));
+    bump(counts.series, md.series);
+    bump(counts.publisher, md.publisher);
+  }
+  const sorted = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([v]) => v);
+  return { authors: sorted(counts.authors), series: sorted(counts.series), publisher: sorted(counts.publisher), subjects: sorted(counts.subjects) };
 }
 
 const EDITABLE: MetadataField[] = ['title', 'subtitle', 'authors', 'series', 'seriesIndex', 'isbn', 'publisher', 'publishedYear', 'language', 'description', 'subjects', 'pageCount'];

@@ -52,6 +52,27 @@ export interface BookMetadata {
 
 export type MetadataField = keyof BookMetadata;
 
+/** Library view grouping. */
+export type GroupBy = 'author' | 'series';
+
+export interface BookGroup {
+  /** Author or series name; null for books without one. */
+  name: string | null;
+  count: number;
+  /** Books in the group the user has finished. */
+  finished: number;
+  /** Up to three books for the group's cover stack. */
+  books: Book[];
+}
+
+/** Values already used in other books, most used first, for autocomplete. */
+export interface MetadataValues {
+  authors: string[];
+  series: string[];
+  publisher: string[];
+  subjects: string[];
+}
+
 export interface Book {
   id: string;
   kind: BookKind;
