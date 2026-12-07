@@ -157,4 +157,7 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX dict_entries_lookup ON dict_entries(language, key);
   `,
+  `
+  ALTER TABLE libraries ADD COLUMN language TEXT;
+  `,
 ];

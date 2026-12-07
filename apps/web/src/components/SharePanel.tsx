@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Library, LibraryRole } from '@quire/shared';
-import { ROLE_LABEL } from '@quire/shared';
+import { LANGUAGES, ROLE_LABEL } from '@quire/shared';
 import { api } from '../lib/api';
 import { useMe } from '../lib/hooks';
 import { Avatar, ErrorText, useToast } from './ui';
@@ -101,6 +101,11 @@ export function LibrarySettings({ library, onDone }: { library: Library; onDone:
   const nav = useNavigate();
   const [name, setName] = useState(library.name);
   const save = useMutation({ mutationFn: () => api.updateLibrary(library.id, { name }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['libraries'] }); onDone(); } });
+  const setLanguage = useMutation({
+    mutationFn: (language: string | null) => api.updateLibrary(library.id, { language }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['libraries'] }); },
+  });
+  const language = setLanguage.isPending ? setLanguage.variables : library.language;
   const del = useMutation({ mutationFn: () => api.deleteLibrary(library.id), onSuccess: () => { void qc.invalidateQueries(); nav('/'); } });
   return (
     <div className="stack">
@@ -108,10 +113,17 @@ export function LibrarySettings({ library, onDone }: { library: Library; onDone:
         <label className="field grow">Library name<input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
         <button className="btn" disabled={!name.trim() || save.isPending}>Rename</button>
       </form>
+      <label className="field">Metadata language
+        <select className="input" value={language ?? ''} disabled={setLanguage.isPending} onChange={(e) => setLanguage.mutate(e.target.value || null)}>
+          <option value="">Not set (English)</option>
+          {Object.entries(LANGUAGES).map(([c, l]) => <option key={c} value={c}>{l.native} ({l.name})</option>)}
+        </select>
+      </label>
+      <div className="note">AI writes descriptions and genres in this language, and rewrites ones found in catalogues. Titles and names stay as published. Use “Refetch metadata” on a book to update one added earlier.</div>
       <button className="btn danger" onClick={() => confirm(`Delete “${library.name}”? Books that are in no other library are deleted too.`) && del.mutate()}>
         <Icon name="trash" size={16} /> Delete library
       </button>
-      <ErrorText error={save.error ?? del.error} />
+      <ErrorText error={save.error ?? setLanguage.error ?? del.error} />
     </div>
   );
 }

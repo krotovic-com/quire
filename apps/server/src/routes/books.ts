@@ -8,6 +8,7 @@ import { badRequest, notFound } from '../lib/errors.js';
 import { sendFile } from '../lib/sendFile.js';
 import { acceptReview, addToLibrary, editMetadata, getBook, listBooks, removeFromLibrary, requireBook, setProgress } from '../services/books.js';
 import { setBookOverride } from '../services/presets.js';
+import { requireRole } from '../services/libraries.js';
 import { refreshBook } from '../metadata/pipeline.js';
 import { downloadImage, saveCover } from '../metadata/cover.js';
 import { cbzPage, imageMime, listCbzPages, listDirPages } from '../metadata/comic.js';
@@ -60,7 +61,9 @@ export function bookRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post<{ Params: IdParams }>('/api/books/:id/refresh', async (req) => {
     const u = requireUser(req);
     requireBook(db, u.id, req.params.id, true);
-    await refreshBook(ctx, u.id, req.params.id);
+    const b = z.object({ libraryId: z.string().optional() }).parse(req.body ?? {});
+    if (b.libraryId) requireRole(db, u.id, b.libraryId, 'reader');
+    await refreshBook(ctx, u.id, req.params.id, b.libraryId);
     return getBook(db, u.id, req.params.id);
   });
 

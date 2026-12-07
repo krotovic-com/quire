@@ -76,6 +76,8 @@ export async function enrich(ctx: AppContext, opts: {
   keep?: { metadata: BookMetadata; sources: Partial<Record<MetadataField, MetadataSource>> };
   /** Weak hints (from the file name) used only to search catalogues. */
   hints?: BookMetadata;
+  /** The library's preferred language (ISO 639-1) for descriptions and subjects. */
+  outputLanguage?: string | null;
 }): Promise<Enriched> {
   const hints = opts.hints ?? {};
   const settings = getSettings(ctx.db, opts.userId);
@@ -99,7 +101,7 @@ export async function enrich(ctx: AppContext, opts: {
       if (!ctx.ai || ctx.config.offline) continue;
       const coverJpeg = await coverJpegForAi(ctx, opts.bookId);
       const known = { ...opts.fileMetadata, ...metadata };
-      const ai = await ctx.ai.suggestMetadata({ fileName: opts.fileName, kind: opts.kind, sampleText: opts.sampleText, coverJpeg, known });
+      const ai = await ctx.ai.suggestMetadata({ fileName: opts.fileName, kind: opts.kind, sampleText: opts.sampleText, coverJpeg, known, outputLanguage: opts.outputLanguage ?? undefined });
       if (ai) {
         const filled = merge(metadata, sources, ai, 'ai');
         if (filled.length) usedAi = true;
@@ -130,7 +132,53 @@ export async function enrich(ctx: AppContext, opts: {
     covers.push(...res.covers);
     matched ??= res;
   }
+
+  if (opts.outputLanguage && ctx.ai && !ctx.config.offline && enabled('ai')) {
+    const filled = await localize(ctx.ai, metadata, sources, opts.outputLanguage);
+    if (filled.length) {
+      usedAi = true;
+      if (settings.aiReviewRequired) needsReview.push(...filled.filter((f) => !needsReview.includes(f)));
+    }
+  }
   return { metadata, sources, needsReview, covers: [...new Set(covers)], matched, usedAi };
+}
+
+const CATALOGUES: MetadataSource[] = ['openlibrary', 'googlebooks', 'comicvine', 'metron'];
+
+/** Whether a field still needs rewriting into `lang`: people's edits and AI output already in `lang` stay. */
+function needsLocalizing(text: string, source: MetadataSource | undefined, lang: string): boolean {
+  if (source === 'user' || source === 'ai') return false;
+  // Catalogue entries are written in English; skip the round trip when English is wanted.
+  if (lang === 'en' && source && CATALOGUES.includes(source)) return false;
+  return detectLanguage(text) !== lang;
+}
+
+/**
+ * Rewrite the description and subjects from the file or a catalogue into the library's language.
+ * Returns the fields that changed; they are marked as AI-written.
+ */
+async function localize(ai: NonNullable<AppContext['ai']>, metadata: BookMetadata, sources: Partial<Record<MetadataField, MetadataSource>>, lang: string): Promise<MetadataField[]> {
+  const description = metadata.description && needsLocalizing(metadata.description, sources.description, lang) ? metadata.description : undefined;
+  const subjects = metadata.subjects?.length && needsLocalizing(metadata.subjects.join(', '), sources.subjects, lang) ? metadata.subjects : undefined;
+  if (!description && !subjects) return [];
+  const out = await ai.localizeMetadata({ description, subjects, to: lang });
+  if (!out) return [];
+  const changed: MetadataField[] = [];
+  if (description && out.description) { metadata.description = out.description; sources.description = 'ai'; changed.push('description'); }
+  if (subjects && out.subjects?.length) { metadata.subjects = out.subjects; sources.subjects = 'ai'; changed.push('subjects'); }
+  return changed;
+}
+
+/** The language a book's metadata should be written in: the given library's, else the first of the person's libraries holding it that has one. */
+export function libraryLanguage(ctx: AppContext, userId: string, bookId: string, libraryId?: string): string | null {
+  if (libraryId) {
+    const r = ctx.db.prepare('SELECT language FROM libraries WHERE id = ?').get(libraryId) as { language: string | null } | undefined;
+    return r?.language ?? null;
+  }
+  const r = ctx.db.prepare(`SELECT l.language FROM library_books lb JOIN libraries l ON l.id = lb.library_id
+    JOIN library_members m ON m.library_id = lb.library_id AND m.user_id = ?
+    WHERE lb.book_id = ? AND l.language IS NOT NULL ORDER BY lb.added_at LIMIT 1`).get(userId, bookId) as { language: string } | undefined;
+  return r?.language ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +273,8 @@ export async function processJob(ctx: AppContext, jobId: string, opts: { force?:
       const lang = detectLanguage(ex.sampleText);
       if (lang) { fileMetadata.language = lang; sourcesPre.language = 'detected'; }
     }
-    const enriched = await enrich(ctx, { userId: job.user_id, bookId, kind: ex.kind, fileName: job.file_name, fileMetadata, sampleText: ex.sampleText, hints: nameGuess });
+    const enriched = await enrich(ctx, { userId: job.user_id, bookId, kind: ex.kind, fileName: job.file_name, fileMetadata, sampleText: ex.sampleText, hints: nameGuess,
+      outputLanguage: libraryLanguage(ctx, job.user_id, bookId, job.library_id) });
     if (sourcesPre.language && enriched.sources.language === 'file') enriched.sources.language = 'detected';
     if (!enriched.metadata.title) merge(enriched.metadata, enriched.sources, nameGuess, 'file');
     if (!coverSaved) {
@@ -259,7 +308,7 @@ export async function processJob(ctx: AppContext, jobId: string, opts: { force?:
 }
 
 /** Re-run catalogue lookups for an existing book. Fields a person edited stay. */
-export async function refreshBook(ctx: AppContext, userId: string, bookId: string): Promise<void> {
+export async function refreshBook(ctx: AppContext, userId: string, bookId: string, libraryId?: string): Promise<void> {
   const row = ctx.db.prepare('SELECT * FROM books WHERE id = ?').get(bookId) as BookRow;
   const file = ctx.storage.abs(row.storage_path);
   const oldMd = JSON.parse(row.metadata) as BookMetadata;
@@ -278,7 +327,8 @@ export async function refreshBook(ctx: AppContext, userId: string, bookId: strin
   if (!fileMetadata.language && oldMd.language) fileMetadata.language = oldMd.language;
   if (!fileMetadata.title) fileMetadata.title = oldMd.title;
   if (!fileMetadata.authors) fileMetadata.authors = oldMd.authors;
-  const res = await enrich(ctx, { userId, bookId, kind: row.kind, fileName: row.file_name, fileMetadata, sampleText, keep: { metadata: keepMd, sources: keepSources } });
+  const res = await enrich(ctx, { userId, bookId, kind: row.kind, fileName: row.file_name, fileMetadata, sampleText, keep: { metadata: keepMd, sources: keepSources },
+    outputLanguage: libraryLanguage(ctx, userId, bookId, libraryId) });
   writeMetadata(ctx.db, bookId, res.metadata, res.sources, res.needsReview);
   const candidates = [...new Set([...(JSON.parse(row.cover_candidates) as string[]), ...res.covers])];
   ctx.db.prepare('UPDATE books SET cover_candidates = ? WHERE id = ?').run(JSON.stringify(candidates), bookId);
