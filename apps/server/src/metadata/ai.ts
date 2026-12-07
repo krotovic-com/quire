@@ -56,8 +56,11 @@ const defineSchema = z.object({
 
 /** Claude-backed helper for metadata fallback, translation with context, and definitions. */
 export class AnthropicAi implements AiClient {
-  private client = new Anthropic();
-  constructor(private model: string) {}
+  private client: Anthropic;
+  /** Without `apiKey` the SDK reads ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN from the environment. */
+  constructor(private model: string, apiKey?: string) {
+    this.client = new Anthropic(apiKey ? { apiKey } : {});
+  }
 
   private async parse<T extends z.ZodType>(schema: T, system: string, content: Anthropic.Beta.BetaContentBlockParam[], effort: 'low' | 'medium' = 'low', maxTokens = 4000): Promise<z.infer<T> | null> {
     try {

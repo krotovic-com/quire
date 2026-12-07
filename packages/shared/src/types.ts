@@ -130,7 +130,60 @@ export interface User {
   username: string;
   displayName: string;
   email: string | null;
+  /** Member of the built-in Admin group, which has every permission. */
   isAdmin: boolean;
+  /** Everything this person may do, from all their groups. */
+  permissions: Permission[];
+}
+
+/** Things a group can allow. The built-in Admin group always has all of them. */
+export const PERMISSIONS = ['users.manage', 'settings.manage', 'dictionaries.manage', 'server.view'] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+export const ADMIN_GROUP_ID = 'admin';
+
+export const can = (user: Pick<User, 'permissions'> | null | undefined, p: Permission) => !!user?.permissions.includes(p);
+
+export interface UserGroup {
+  id: string;
+  name: string;
+  description: string;
+  permissions: Permission[];
+  /** The Admin group: can't be deleted and always has every permission. */
+  builtin: boolean;
+  memberCount: number;
+}
+
+/** A user as administrators see them in Settings. */
+export interface ManagedUser extends User {
+  groupIds: string[];
+  createdAt: string;
+  lastSeenAt: string | null;
+}
+
+/** Services Quire can be given credentials for, in Settings or through environment variables. */
+export type ServiceId = 'anthropic' | 'googlebooks' | 'comicvine' | 'metron' | 'deepl' | 'libretranslate';
+
+export interface ServiceField {
+  name: string;
+  /** Secrets are never sent back in full: only whether they are set, and their last characters. */
+  secret: boolean;
+  /** Non-secret value in effect (from Settings, the environment or the built-in default). */
+  value: string | null;
+  /** Where the value in effect comes from. */
+  source: 'settings' | 'env' | 'default' | null;
+  /** For secrets: "…a1b2", so admins can tell keys apart. */
+  hint: string | null;
+  /** Environment variable that is used when nothing is saved in Settings. */
+  env: string;
+}
+
+export interface ServiceConfig {
+  id: ServiceId;
+  /** Has everything it needs to be used. */
+  ready: boolean;
+  /** Works without any settings (Google Books: the key only raises the quota). */
+  optional: boolean;
+  fields: ServiceField[];
 }
 
 export type LookupMode = 'auto' | 'dictionary' | 'translation';

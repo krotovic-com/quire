@@ -2,6 +2,7 @@ import type { BookKind, BookMetadata, MessagePart, MetadataSource } from '@quire
 import { normalizeLanguage } from '@quire/shared';
 import type { AppContext, FetchFn } from '../context.js';
 import { stripHtml } from './epub.js';
+import { serviceKeys } from '../services/serviceSettings.js';
 
 export interface LookupQuery {
   kind: BookKind;
@@ -118,7 +119,8 @@ export async function googleBooks(ctx: AppContext, q: LookupQuery): Promise<Prov
   if (q.isbn) { query = `isbn:${q.isbn}`; matchedBy = { key: 'upload.msg.byIsbn', vars: { isbn: q.isbn } }; }
   else if (q.title) { query = `intitle:${q.title}${q.authors?.[0] ? ` inauthor:${q.authors[0]}` : ''}`; matchedBy = { key: q.authors?.length ? 'upload.msg.byTitleAuthor' : 'upload.msg.byTitle' }; }
   else return null;
-  const key = ctx.config.keys.googleBooks ? `&key=${encodeURIComponent(ctx.config.keys.googleBooks)}` : '';
+  const gbKey = serviceKeys(ctx).googleBooks;
+  const key = gbKey ? `&key=${encodeURIComponent(gbKey)}` : '';
   const res = await fetchJson<{ items?: GbVolume[] }>(ctx.fetch, `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=5${key}`);
   const v = res?.items?.find((i) => q.isbn || (titleSimilarity(i.volumeInfo.title, q.title!) >= 0.6 && authorMatches(q.authors, i.volumeInfo.authors)))?.volumeInfo;
   if (!v) return null;
@@ -151,7 +153,7 @@ interface CvIssue {
 }
 
 export async function comicVine(ctx: AppContext, q: LookupQuery): Promise<ProviderResult | null> {
-  const key = ctx.config.keys.comicVine;
+  const key = serviceKeys(ctx).comicVine;
   const name = q.series ?? q.title;
   if (!key || !name) return null;
   const query = `${name}${q.seriesIndex ? ` ${q.seriesIndex}` : ''}`;
@@ -184,7 +186,7 @@ interface MetronIssue {
 }
 
 export async function metron(ctx: AppContext, q: LookupQuery): Promise<ProviderResult | null> {
-  const { metronUser, metronPassword } = ctx.config.keys;
+  const { metronUser, metronPassword } = serviceKeys(ctx);
   const series = q.series ?? q.title;
   if (!metronUser || !metronPassword || !series) return null;
   const headers = { Authorization: `Basic ${Buffer.from(`${metronUser}:${metronPassword}`).toString('base64')}` };

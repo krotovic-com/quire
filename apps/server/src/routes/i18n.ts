@@ -2,8 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { UI_LANGUAGE_RE } from '@quire/shared';
 import type { AppContext } from '../context.js';
-import { requireUser } from '../lib/auth.js';
-import { badRequest, forbidden } from '../lib/errors.js';
+import { requirePermission, requireUser } from '../lib/auth.js';
+import { badRequest } from '../lib/errors.js';
 import { defaultLanguage, getAdminSettings, saveAdminSettings } from '../services/appSettings.js';
 import type { UiTranslations } from '../services/uiTranslations.js';
 
@@ -19,11 +19,7 @@ export function i18nRoutes(app: FastifyInstance, ctx: AppContext, ui: UiTranslat
     return ui.get(lang);
   });
 
-  const requireAdmin = (req: Parameters<typeof requireUser>[0]) => {
-    const u = requireUser(req);
-    if (!u.isAdmin) throw forbidden('Only an administrator can change this.');
-    return u;
-  };
+  const requireAdmin = (req: Parameters<typeof requireUser>[0]) => requirePermission(req, 'settings.manage');
 
   app.get('/api/admin/settings', async (req) => {
     requireAdmin(req);
