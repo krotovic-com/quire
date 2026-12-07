@@ -78,13 +78,22 @@ export interface Book {
 
 export type UploadStatus = 'queued' | 'processing' | 'matched' | 'review' | 'duplicate' | 'failed';
 
+/** A translatable piece of server-made text: a UI message key and its placeholder values. */
+export interface MessagePart {
+  key: string;
+  vars?: Record<string, string | number>;
+}
+
 export interface UploadJob {
   id: string;
   libraryId: string;
   fileName: string;
   fileSize: number;
   status: UploadStatus;
+  /** English status text. */
   message: string;
+  /** The same message as UI keys, joined with " · " when shown. Null for jobs from older versions. */
+  messageParts: MessagePart[] | null;
   matchedBy: MetadataSource | null;
   bookId: string | null;
   duplicateOf: string | null;
@@ -137,6 +146,8 @@ export interface UserSettings {
   aiReviewRequired: boolean;
   defaultPresetId: string | null;
   comicsPresetId: string | null;
+  /** Language of the app itself (BCP 47, e.g. "cs"); null follows the server default. */
+  uiLanguage: string | null;
 }
 
 export interface DictionarySense {
@@ -157,6 +168,26 @@ export interface ServerInfo {
   needsSetup: boolean;
   providers: Record<ProviderId, boolean>;
   translationEngines: Record<TranslationEngine, boolean>;
+  /** App language for everyone who hasn't picked their own. */
+  defaultLanguage: string;
+  /** The server can translate the app into languages Quire doesn't ship (needs an AI key). */
+  aiUiTranslation: boolean;
+}
+
+/** Server-wide settings only administrators change. */
+export interface AdminSettings {
+  defaultLanguage: string;
+}
+
+export type UiTranslationStatus = 'bundled' | 'ready' | 'pending' | 'failed' | 'unavailable';
+
+export interface UiMessagesResponse {
+  language: string;
+  status: UiTranslationStatus;
+  /** Translated messages; keys that are missing fall back to English. */
+  messages: Record<string, string>;
+  /** How many UI strings are still untranslated. */
+  missing: number;
 }
 
 export type HighlightColor = 'marigold' | 'indigo' | 'green' | 'rose';

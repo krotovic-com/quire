@@ -4,6 +4,7 @@ import { HIGHLIGHT_COLORS } from '@quire/shared';
 import { highlightsExportUrl } from '../lib/api';
 import { Icon } from '../components/Icon';
 import type { SearchHit } from './EpubView';
+import { useT } from '../lib/i18n';
 
 const COLORS = Object.keys(HIGHLIGHT_COLORS) as HighlightColor[];
 
@@ -24,10 +25,11 @@ function Floating({ anchor, mobile, width = 300, children, label }: { anchor: DO
 }
 
 function Swatches({ value, onPick }: { value?: HighlightColor; onPick: (c: HighlightColor) => void }) {
+  const t = useT();
   return (
     <div className="row" style={{ gap: 6 }}>
       {COLORS.map((c) => (
-        <button key={c} className="swatch-btn" aria-label={`Highlight ${HIGHLIGHT_COLORS[c].label.toLowerCase()}`} aria-pressed={value === c}
+        <button key={c} className="swatch-btn" aria-label={t('highlight.withColor', { color: t(`color.${c}`) })} aria-pressed={value === c}
           style={{ background: HIGHLIGHT_COLORS[c].swatch }} onClick={() => onPick(c)} />
       ))}
     </div>
@@ -39,14 +41,15 @@ export function SelectionMenu({ anchor, mobile, text, canLookUp, onHighlight, on
   anchor: DOMRect; mobile: boolean; text: string; canLookUp: boolean;
   onHighlight(c: HighlightColor): void; onNote(): void; onLookUp(): void; onCopy(): void;
 }) {
+  const t = useT();
   return (
-    <Floating anchor={anchor} mobile={mobile} label="Selected text" width={340}>
+    <Floating anchor={anchor} mobile={mobile} label={t('selection.label')} width={340}>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
         <Swatches onPick={onHighlight} />
         <span style={{ width: 1, alignSelf: 'stretch', background: '#E3E2DD' }} />
-        <button className="btn sm ghost" onClick={onNote}><Icon name="edit" size={14} /> Note</button>
-        {canLookUp && <button className="btn sm ghost" onClick={onLookUp}><Icon name="search" size={14} /> Look up</button>}
-        <button className="btn sm ghost" onClick={onCopy} aria-label={`Copy “${text.slice(0, 40)}”`}>Copy</button>
+        <button className="btn sm ghost" onClick={onNote}><Icon name="edit" size={14} /> {t('selection.note')}</button>
+        {canLookUp && <button className="btn sm ghost" onClick={onLookUp}><Icon name="search" size={14} /> {t('selection.lookUp')}</button>}
+        <button className="btn sm ghost" onClick={onCopy} aria-label={t('selection.copyLabel', { text: text.slice(0, 40) })}>{t('common.copy')}</button>
       </div>
     </Floating>
   );
@@ -57,6 +60,7 @@ export function HighlightEditor({ highlight, anchor, mobile, autoFocus, onChange
   highlight: Highlight; anchor: DOMRect; mobile: boolean; autoFocus?: boolean;
   onChange(patch: { color?: HighlightColor; note?: string | null }): void; onDelete(): void; onClose(): void;
 }) {
+  const t = useT();
   const [note, setNote] = useState(highlight.note ?? '');
   const [editing, setEditing] = useState(!!autoFocus || !!highlight.note);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -71,21 +75,21 @@ export function HighlightEditor({ highlight, anchor, mobile, autoFocus, onChange
   return (
     <>
       <div style={{ position: 'fixed', inset: 0, zIndex: 60 }} onClick={() => { if (dirty) onChange({ note: note.trim() || null }); onClose(); }} aria-hidden="true" />
-      <Floating anchor={anchor} mobile={mobile} label="Highlight" width={340}>
+      <Floating anchor={anchor} mobile={mobile} label={t('highlight.label')} width={340}>
         <div className="row" style={{ gap: 8 }}>
           <Swatches value={highlight.color} onPick={(c) => onChange({ color: c })} />
           <span className="grow" />
-          {!editing && <button className="btn sm ghost" onClick={() => { setEditing(true); setTimeout(() => ref.current?.focus(), 0); }}><Icon name="edit" size={14} /> Note</button>}
-          <button className="icon-btn sm plain" aria-label="Delete highlight" onClick={onDelete}><Icon name="trash" size={16} /></button>
+          {!editing && <button className="btn sm ghost" onClick={() => { setEditing(true); setTimeout(() => ref.current?.focus(), 0); }}><Icon name="edit" size={14} /> {t('selection.note')}</button>}
+          <button className="icon-btn sm plain" aria-label={t('highlight.delete')} onClick={onDelete}><Icon name="trash" size={16} /></button>
         </div>
         {editing && (
           <>
-            <textarea ref={ref} className="input" rows={3} placeholder="Your note (private)" value={note} onChange={(e) => setNote(e.target.value)}
+            <textarea ref={ref} className="input" rows={3} placeholder={t('highlight.notePlaceholder')} value={note} onChange={(e) => setNote(e.target.value)}
               style={{ resize: 'vertical', minHeight: 72, fontSize: 14 }}
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { onChange({ note: note.trim() || null }); onClose(); } }} />
             <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-              <button className="btn sm" onClick={onClose}>Cancel</button>
-              <button className="btn sm primary" disabled={!dirty} onClick={() => { onChange({ note: note.trim() || null }); onClose(); }}>Save note</button>
+              <button className="btn sm" onClick={onClose}>{t('common.cancel')}</button>
+              <button className="btn sm primary" disabled={!dirty} onClick={() => { onChange({ note: note.trim() || null }); onClose(); }}>{t('highlight.saveNote')}</button>
             </div>
           </>
         )}
@@ -96,19 +100,20 @@ export function HighlightEditor({ highlight, anchor, mobile, autoFocus, onChange
 
 /** All highlights in this book, in reading order. */
 export function HighlightsPanel({ bookId, highlights, onGo }: { bookId: string; highlights: Highlight[]; onGo(h: Highlight): void }) {
+  const t = useT();
   const [filter, setFilter] = useState<'all' | 'notes'>('all');
   const shown = filter === 'notes' ? highlights.filter((h) => h.note) : highlights;
   if (!highlights.length) {
-    return <div className="small muted">No highlights yet. Select text to highlight it, or long-press a word and choose “Highlight”. Highlights and notes are private to you.</div>;
+    return <div className="small muted">{t('highlight.emptyBook')}</div>;
   }
   let chapter: string | null | undefined;
   return (
     <div className="stack" style={{ gap: 10 }}>
       <div className="row" style={{ gap: 6 }}>
-        <button className="chip pick" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>All · {highlights.length}</button>
-        <button className="chip pick" aria-pressed={filter === 'notes'} onClick={() => setFilter('notes')}>With notes · {highlights.filter((h) => h.note).length}</button>
+        <button className="chip pick" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>{t('highlight.filterAll', { count: highlights.length })}</button>
+        <button className="chip pick" aria-pressed={filter === 'notes'} onClick={() => setFilter('notes')}>{t('highlight.filterNotes', { count: highlights.filter((h) => h.note).length })}</button>
         <span className="grow" />
-        <a className="btn sm ghost" href={highlightsExportUrl(bookId)} download><Icon name="download" size={14} /> Export</a>
+        <a className="btn sm ghost" href={highlightsExportUrl(bookId)} download><Icon name="download" size={14} /> {t('highlight.export')}</a>
       </div>
       {shown.map((h) => {
         const head = h.chapter !== chapter ? (chapter = h.chapter) : undefined;
@@ -140,6 +145,7 @@ export function SearchPanel({ run, chapterOf, onGo, initial = '' }: {
   onGo(hit: SearchHit, index: number, all: SearchHit[]): void;
   initial?: string;
 }) {
+  const t = useT();
   const [q, setQ] = useState(initial);
   const [state, setState] = useState<{ query: string; hits: SearchHit[]; progress: number; done: boolean } | null>(null);
   const signal = useRef({ cancelled: false });
@@ -171,10 +177,10 @@ export function SearchPanel({ run, chapterOf, onGo, initial = '' }: {
     <div className="stack" style={{ gap: 10 }}>
       <form onSubmit={(e) => { e.preventDefault(); void go(q); }} className="search" role="search">
         <Icon name="search" />
-        <input ref={input} type="search" placeholder="Search in this book" aria-label="Search in this book" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input ref={input} type="search" placeholder={t('search.placeholder')} aria-label={t('search.placeholder')} value={q} onChange={(e) => setQ(e.target.value)} />
       </form>
-      {state && !state.done && <div className="xs muted">Searching… {Math.round(state.progress * 100)}%</div>}
-      {state?.done && <div className="xs muted">{state.hits.length === 0 ? `No matches for “${state.query}”.` : `${state.hits.length >= 500 ? '500+' : state.hits.length} ${state.hits.length === 1 ? 'match' : 'matches'}`}</div>}
+      {state && !state.done && <div className="xs muted">{t('search.progress', { percent: Math.round(state.progress * 100) })}</div>}
+      {state?.done && <div className="xs muted">{state.hits.length === 0 ? t('search.none', { query: state.query }) : state.hits.length >= 500 ? t('search.many') : t('search.count', { count: state.hits.length })}</div>}
       {groups.map((g, gi) => (
         <div key={gi} className="stack" style={{ gap: 2 }}>
           {g.chapter && <div className="xs muted" style={{ textTransform: 'uppercase', letterSpacing: '.06em', marginTop: 4 }}>{g.chapter}</div>}

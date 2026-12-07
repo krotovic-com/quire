@@ -160,4 +160,18 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE libraries ADD COLUMN language TEXT;
   `,
+  `
+  CREATE TABLE app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE ui_translations (
+    language TEXT PRIMARY KEY,
+    json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending',
+    message TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  ALTER TABLE upload_jobs ADD COLUMN message_parts TEXT;
+  `,
 ];

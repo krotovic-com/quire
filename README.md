@@ -50,7 +50,8 @@ Behind HTTPS (a reverse proxy), leave `QUIRE_SECURE_COOKIES` unset or set it to 
 | `QUIRE_OPEN_REGISTRATION` | `false` | Let anyone register. Otherwise people join via invite links |
 | `QUIRE_SECURE_COOKIES` | `true` in production | Set `false` when serving plain HTTP on a LAN |
 | `QUIRE_MAX_UPLOAD_MB` | `2048` | Upload size limit |
-| `ANTHROPIC_API_KEY` | | Enables the AI metadata fallback, AI definitions and AI translation |
+| `QUIRE_DEFAULT_LANGUAGE` | `en` | App language for everyone who hasn't picked one, until an admin changes it in Settings → Profile |
+| `ANTHROPIC_API_KEY` | | Enables the AI metadata fallback, AI definitions, AI translation, and app languages beyond English and Czech |
 | `QUIRE_AI_MODEL` | `claude-opus-5-5` | Claude model used for AI features |
 | `GOOGLE_BOOKS_API_KEY` | | Google Books lookups (works without a key at a low rate limit) |
 | `COMICVINE_API_KEY` | | ComicVine lookups for comics |
@@ -60,6 +61,12 @@ Behind HTTPS (a reverse proxy), leave `QUIRE_SECURE_COOKIES` unset or set it to 
 | `LIBRETRANSLATE_URL`, `LIBRETRANSLATE_API_KEY` | | LibreTranslate translation |
 
 Providers without a key are skipped, and Settings shows which ones are available.
+
+## Languages
+
+Quire's interface ships in English and Czech. Each person picks their app language in Settings → Profile; anyone who hasn't follows the server default, which an administrator sets there too (and which the sign-in page uses). Picking another language, with `ANTHROPIC_API_KEY` set, has Claude translate the interface once; the result is stored in the database and reused for everyone, and after an upgrade only new or changed strings are translated again. English shows until a translation is ready.
+
+UI strings live in `packages/shared/src/i18n/` (`en.ts` is the source; `cs.ts` must have every key, which the type checker enforces).
 
 ## Development
 

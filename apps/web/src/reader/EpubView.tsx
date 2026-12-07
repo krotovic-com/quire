@@ -330,7 +330,7 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
       setLocationsReady(true);
       const cur = rendition.currentLocation() as unknown as Location | undefined;
       if (cur?.start) rendition.emit('relocated', cur);
-    }).catch((e: Error) => propsRef.current.onError(`This EPUB could not be opened: ${e.message}`));
+    }).catch((e: Error) => propsRef.current.onError(`epub-open-failed: ${e.message}`));
 
     // Panels opening beside the text change our size without a window resize; tell epub.js (debounced, only on real changes).
     let last = '';

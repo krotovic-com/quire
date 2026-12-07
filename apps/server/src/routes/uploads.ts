@@ -6,7 +6,7 @@ import { requireUser } from '../lib/auth.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { newId } from '../lib/ids.js';
 import { requireRole } from '../services/libraries.js';
-import { createJob, detectFormat, getJobRow, toJob, type JobQueue } from '../metadata/pipeline.js';
+import { createJob, detectFormat, getJobRow, jobMessage, toJob, type JobQueue } from '../metadata/pipeline.js';
 
 export function uploadRoutes(app: FastifyInstance, ctx: AppContext, queue: JobQueue) {
   const { db } = ctx;
@@ -51,7 +51,8 @@ export function uploadRoutes(app: FastifyInstance, ctx: AppContext, queue: JobQu
     const row = getJobRow(ctx, req.params.id);
     if (!row || row.user_id !== u.id) throw notFound('Upload not found');
     if (row.status !== 'duplicate' || !row.temp_path) throw badRequest('Only duplicates can be kept.');
-    db.prepare("UPDATE upload_jobs SET status = 'queued', message = 'Waiting to be read', duplicate_of = NULL WHERE id = ?").run(row.id);
+    const msg = jobMessage({ key: 'upload.msg.waiting' });
+    db.prepare("UPDATE upload_jobs SET status = 'queued', message = ?, message_parts = ?, duplicate_of = NULL WHERE id = ?").run(msg.message, msg.message_parts, row.id);
     queue.push(row.id, true);
     return toJob(getJobRow(ctx, row.id)!);
   });

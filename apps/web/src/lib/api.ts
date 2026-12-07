@@ -1,4 +1,5 @@
 import type {
+  AdminSettings, UiMessagesResponse,
   DictPack, DictPacksInfo, Highlight, HighlightColor, HighlightWithBook, SessionInfo, StorageInfo,
   Book, BookMetadata, Library, LibraryInvite, LibraryMember, LibraryRole, LookupResult, Preset, PresetSettings, ServerInfo, UploadJob, User, UserSettings,
 } from '@quire/shared';
@@ -83,6 +84,10 @@ export const api = {
   keepUpload: (id: string) => req<UploadJob>('POST', `/api/uploads/${id}/keep`),
   dismissUpload: (id: string) => req('DELETE', `/api/uploads/${id}`),
   clearUploads: () => req('DELETE', '/api/uploads'),
+
+  uiMessages: (lang: string) => req<UiMessagesResponse>('GET', `/api/i18n/${encodeURIComponent(lang)}`),
+  adminSettings: () => req<AdminSettings>('GET', '/api/admin/settings'),
+  saveAdminSettings: (patch: Partial<AdminSettings>) => req<AdminSettings>('PATCH', '/api/admin/settings', patch),
 
   settings: () => req<UserSettings>('GET', '/api/settings'),
   saveSettings: (patch: Partial<UserSettings>) => req<UserSettings>('PATCH', '/api/settings', patch),
