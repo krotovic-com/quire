@@ -194,4 +194,39 @@ export const MIGRATIONS: string[] = [
   INSERT INTO user_group_members (group_id, user_id) SELECT 'admin', id FROM users;
   ALTER TABLE users DROP COLUMN is_admin;
   `,
+  `
+  CREATE TABLE cleanup_runs (
+    library_id TEXT PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    checks TEXT NOT NULL DEFAULT '[]',
+    used_ai INTEGER NOT NULL DEFAULT 0,
+    books_checked INTEGER NOT NULL DEFAULT 0,
+    books_left INTEGER NOT NULL DEFAULT 0,
+    message_parts TEXT,
+    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    finished_at TEXT
+  );
+  CREATE TABLE cleanup_suggestions (
+    id TEXT PRIMARY KEY,
+    library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    book_id TEXT REFERENCES books(id) ON DELETE CASCADE,
+    signature TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX cleanup_suggestions_library ON cleanup_suggestions(library_id);
+  -- Suggestions someone turned down, so later scans don't bring them back.
+  CREATE TABLE cleanup_dismissed (
+    library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    signature TEXT NOT NULL,
+    PRIMARY KEY (library_id, signature)
+  );
+  -- When a book's details were last looked up by a cleanup, so long libraries are worked through in batches.
+  CREATE TABLE cleanup_checked (
+    book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    checked_at TEXT NOT NULL
+  );
+  `,
 ];

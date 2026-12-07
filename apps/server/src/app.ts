@@ -25,6 +25,7 @@ import { DictionaryPacks } from './services/dictionaries.js';
 import { UiTranslations } from './services/uiTranslations.js';
 import { i18nRoutes } from './routes/i18n.js';
 import { adminRoutes } from './routes/admin.js';
+import { cleanupRoutes } from './routes/cleanup.js';
 import { SecretBox } from './lib/secrets.js';
 import { serviceKeys } from './services/serviceSettings.js';
 
@@ -111,6 +112,7 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
   readingRoutes(app, ctx, dict);
   i18nRoutes(app, ctx, ui);
   adminRoutes(app, ctx);
+  cleanupRoutes(app, ctx);
   app.get('/api/health', async () => ({ ok: true }));
 
   if (config.webDist && fs.existsSync(config.webDist)) {

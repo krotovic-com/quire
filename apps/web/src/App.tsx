@@ -10,6 +10,7 @@ import { SettingsPage } from './pages/Settings';
 import { ReadingPage } from './pages/Reading';
 import { InvitePage } from './pages/Invite';
 import { WordsPage } from './pages/Words';
+import { CleanupPage } from './pages/Cleanup';
 
 const ReaderPage = lazy(() => import('./reader/ReaderPage'));
 
@@ -35,6 +36,7 @@ export function App() {
         <Route element={<Shell />}>
           <Route index element={<LibraryPage />} />
           <Route path="/library/:libraryId" element={<LibraryPage />} />
+          <Route path="/library/:libraryId/cleanup" element={<CleanupPage />} />
           <Route path="/reading" element={<ReadingPage />} />
           <Route path="/upload" element={<UploadPage />} />
           <Route path="/book/:id" element={<BookPage />} />

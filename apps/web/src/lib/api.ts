@@ -1,5 +1,5 @@
 import type {
-  AdminSettings, UiMessagesResponse, ManagedUser, ServiceConfig, UserGroup, Permission,
+  AdminSettings, UiMessagesResponse, CleanupCheck, CleanupState, MetadataField, ManagedUser, ServiceConfig, UserGroup, Permission,
   DictPack, DictPacksInfo, Highlight, HighlightColor, HighlightWithBook, SessionInfo, StorageInfo,
   Book, BookMetadata, Library, LibraryInvite, LibraryMember, LibraryRole, LookupResult, Preset, PresetSettings, ServerInfo, UploadJob, User, UserSettings,
 } from '@quire/shared';
@@ -80,6 +80,13 @@ export const api = {
       x.onerror = () => reject(new ApiError(0, 'Upload failed. Check your connection.'));
       x.send(form);
     }),
+  cleanup: (libraryId: string) => req<CleanupState>('GET', `/api/libraries/${libraryId}/cleanup`),
+  startCleanup: (libraryId: string, checks: CleanupCheck[], useAi: boolean) => req<CleanupState>('POST', `/api/libraries/${libraryId}/cleanup/scan`, { checks, useAi }),
+  applyCleanup: (libraryId: string, id: string, opts: { canonical?: string; variants?: string[]; fields?: MetadataField[]; cover?: boolean } = {}) =>
+    req<{ changed: number; state: CleanupState }>('POST', `/api/libraries/${libraryId}/cleanup/suggestions/${id}/apply`, opts),
+  dismissCleanup: (libraryId: string, id: string) => req<CleanupState>('POST', `/api/libraries/${libraryId}/cleanup/suggestions/${id}/dismiss`),
+  applyAllCleanup: (libraryId: string) => req<{ changed: number; state: CleanupState }>('POST', `/api/libraries/${libraryId}/cleanup/apply-all`),
+
   uploads: () => req<UploadJob[]>('GET', '/api/uploads'),
   keepUpload: (id: string) => req<UploadJob>('POST', `/api/uploads/${id}/keep`),
   dismissUpload: (id: string) => req('DELETE', `/api/uploads/${id}`),
