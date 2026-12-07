@@ -148,7 +148,7 @@ describe('service credentials', () => {
     expect(fs.existsSync(path.join(env.dataDir, 'secret.key'))).toBe(true);
 
     // Providers pick up the saved key right away.
-    await comicVine(env.ctx, { series: 'Saga', seriesIndex: '1' });
+    await comicVine(env.ctx, { kind: 'comic', series: 'Saga', seriesIndex: '1' });
     expect(env.calls.at(-1)).toContain('api_key=saved-comicvine-key-9876');
 
     // Clearing goes back to the environment.
