@@ -5,6 +5,7 @@ import type { AppContext } from '../context.js';
 import { stripHtml } from '../metadata/epub.js';
 import { fetchJson } from '../metadata/providers.js';
 import { getSettings } from './settings.js';
+import { serviceKeys } from './serviceSettings.js';
 
 function cached<T>(ctx: AppContext, key: string, compute: () => Promise<T | null>): Promise<T | null> {
   const k = crypto.createHash('sha256').update(key).digest('hex');
@@ -36,7 +37,7 @@ export async function wiktionary(ctx: AppContext, word: string, language: string
 }
 
 async function deepl(ctx: AppContext, text: string, context: string | null, from: string, to: string): Promise<string | null> {
-  const key = ctx.config.keys.deepl;
+  const key = serviceKeys(ctx).deepl;
   if (!key || ctx.config.offline) return null;
   const host = key.endsWith(':fx') ? 'api-free.deepl.com' : 'api.deepl.com';
   const res = await fetchJson<{ translations: { text: string }[] }>(ctx.fetch, `https://${host}/v2/translate`, {
@@ -48,12 +49,12 @@ async function deepl(ctx: AppContext, text: string, context: string | null, from
 }
 
 async function libreTranslate(ctx: AppContext, text: string, from: string, to: string): Promise<string | null> {
-  const url = ctx.config.keys.libreTranslateUrl;
+  const { libreTranslateUrl: url, libreTranslateKey } = serviceKeys(ctx);
   if (!url || ctx.config.offline) return null;
   const res = await fetchJson<{ translatedText: string }>(ctx.fetch, `${url.replace(/\/$/, '')}/translate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ q: text, source: from, target: to, format: 'text', ...(ctx.config.keys.libreTranslateKey ? { api_key: ctx.config.keys.libreTranslateKey } : {}) }),
+    body: JSON.stringify({ q: text, source: from, target: to, format: 'text', ...(libreTranslateKey ? { api_key: libreTranslateKey } : {}) }),
   });
   return res?.translatedText ?? null;
 }
@@ -67,7 +68,8 @@ export function phraseAround(sentence: string, word: string, radius = 3): string
 }
 
 export function availableEngines(ctx: AppContext): Record<TranslationEngine, boolean> {
-  return { ai: !!ctx.ai, deepl: !!ctx.config.keys.deepl, libretranslate: !!ctx.config.keys.libreTranslateUrl };
+  const k = serviceKeys(ctx);
+  return { ai: !!ctx.ai, deepl: !!k.deepl, libretranslate: !!k.libreTranslateUrl };
 }
 
 export async function lookup(ctx: AppContext, userId: string, input: { word: string; sentence: string | null; language: string }): Promise<LookupResult> {

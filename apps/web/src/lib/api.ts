@@ -1,5 +1,5 @@
 import type {
-  AdminSettings, UiMessagesResponse,
+  AdminSettings, UiMessagesResponse, ManagedUser, ServiceConfig, UserGroup, Permission,
   DictPack, DictPacksInfo, Highlight, HighlightColor, HighlightWithBook, SessionInfo, StorageInfo,
   Book, BookMetadata, Library, LibraryInvite, LibraryMember, LibraryRole, LookupResult, Preset, PresetSettings, ServerInfo, UploadJob, User, UserSettings,
 } from '@quire/shared';
@@ -88,6 +88,16 @@ export const api = {
   uiMessages: (lang: string) => req<UiMessagesResponse>('GET', `/api/i18n/${encodeURIComponent(lang)}`),
   adminSettings: () => req<AdminSettings>('GET', '/api/admin/settings'),
   saveAdminSettings: (patch: Partial<AdminSettings>) => req<AdminSettings>('PATCH', '/api/admin/settings', patch),
+  adminUsers: () => req<ManagedUser[]>('GET', '/api/admin/users'),
+  createUser: (b: { username: string; password: string; displayName?: string; email?: string | null; groupIds: string[] }) => req<ManagedUser>('POST', '/api/admin/users', b),
+  updateUser: (id: string, patch: { displayName?: string; email?: string | null; groupIds?: string[]; password?: string }) => req<ManagedUser>('PATCH', `/api/admin/users/${id}`, patch),
+  deleteUser: (id: string) => req('DELETE', `/api/admin/users/${id}`),
+  groups: () => req<UserGroup[]>('GET', '/api/admin/groups'),
+  createGroup: (b: { name: string; description?: string; permissions: Permission[] }) => req<UserGroup>('POST', '/api/admin/groups', b),
+  updateGroup: (id: string, patch: { name?: string; description?: string; permissions?: Permission[] }) => req<UserGroup>('PATCH', `/api/admin/groups/${id}`, patch),
+  deleteGroup: (id: string) => req('DELETE', `/api/admin/groups/${id}`),
+  services: () => req<ServiceConfig[]>('GET', '/api/admin/services'),
+  saveService: (id: string, patch: Record<string, string | null>) => req<ServiceConfig>('PATCH', `/api/admin/services/${id}`, patch),
 
   settings: () => req<UserSettings>('GET', '/api/settings'),
   saveSettings: (patch: Partial<UserSettings>) => req<UserSettings>('PATCH', '/api/settings', patch),

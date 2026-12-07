@@ -174,4 +174,24 @@ export const MIGRATIONS: string[] = [
   );
   ALTER TABLE upload_jobs ADD COLUMN message_parts TEXT;
   `,
+  `
+  CREATE TABLE user_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description TEXT NOT NULL DEFAULT '',
+    permissions TEXT NOT NULL DEFAULT '[]',
+    builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE TABLE user_group_members (
+    group_id TEXT NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id, user_id)
+  );
+  CREATE INDEX user_group_members_user ON user_group_members(user_id);
+  INSERT INTO user_groups (id, name, description, permissions, builtin) VALUES ('admin', 'Admin', '', '["*"]', 1);
+  -- Everyone who has an account today becomes an administrator.
+  INSERT INTO user_group_members (group_id, user_id) SELECT 'admin', id FROM users;
+  ALTER TABLE users DROP COLUMN is_admin;
+  `,
 ];

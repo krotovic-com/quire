@@ -9,10 +9,11 @@ import { acceptInvite, createLibrary, inviteInfo } from '../services/libraries.j
 import { availableEngines } from '../services/lookup.js';
 import type { ServerInfo } from '@quire/shared';
 import { defaultLanguage } from '../services/appSettings.js';
+import { serviceKeys } from '../services/serviceSettings.js';
 
 export function authRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/info', async (): Promise<ServerInfo> => {
-    const k = ctx.config.keys;
+    const k = serviceKeys(ctx);
     const n = userCount(ctx.db);
     return {
       needsSetup: n === 0,

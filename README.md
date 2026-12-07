@@ -34,7 +34,7 @@ docker run -d --name quire -p 3000:3000 -v quire-data:/data \
   ghcr.io/krotovic-com/quire:latest
 ```
 
-Or use the included `docker-compose.yml`. Open http://localhost:3000. The first account you create becomes the admin.
+Or use the included `docker-compose.yml`. Open http://localhost:3000. The first account you create joins the Admin group.
 
 Behind HTTPS (a reverse proxy), leave `QUIRE_SECURE_COOKIES` unset or set it to `true`.
 
@@ -59,8 +59,15 @@ Behind HTTPS (a reverse proxy), leave `QUIRE_SECURE_COOKIES` unset or set it to 
 | `DEEPL_API_KEY` | | DeepL translation |
 | `QUIRE_DICT_PACK_URL` | kaikki.org per-language extract | Where offline dictionary packs are downloaded from. `{Language}` (English name) and `{code}` are replaced. Set to `off` to allow uploads only |
 | `LIBRETRANSLATE_URL`, `LIBRETRANSLATE_API_KEY` | | LibreTranslate translation |
+| `QUIRE_SECRET_KEY` | key file in the data directory | Encrypts service keys saved in Settings. Without it Quire creates `secret.key` next to the database; keep that file with your backups |
 
-Providers without a key are skipped, and Settings shows which ones are available.
+The service keys and the AI model can also be set in Settings → Metadata & translation services. A value saved there takes precedence over the environment variable; clearing it goes back to the variable. Keys are encrypted in the database and Settings only ever shows their last four characters. Providers without a key are skipped, and Settings shows which ones are available.
+
+## Users and groups
+
+Administrators manage accounts in Settings → Users: add people (useful when registration is closed), edit them, reset a password (which signs that person out everywhere) or delete an account. Deleting keeps the books the person added, and any library only they owned passes to the administrator who deleted them.
+
+Groups (Settings → Groups) grant permissions: managing users and groups, managing server settings and service keys, managing offline dictionaries, and seeing the whole server's storage. The built-in Admin group always has every permission and must keep at least one member. Upgrading from a version without groups puts every existing account into Admin.
 
 ## Languages
 

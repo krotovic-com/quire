@@ -141,7 +141,7 @@ describe('server error texts', () => {
     const texts = new Set<string>();
     for (const f of files) {
       const src = fs.readFileSync(f, 'utf8');
-      for (const m of src.matchAll(/(?:badRequest|forbidden|notFound)\('([^']+)'|HttpError\(\d+, '([^']+)'|error: '([^']+)'/g)) texts.add((m[1] ?? m[2] ?? m[3])!);
+      for (const m of src.matchAll(/(?:badRequest|forbidden|notFound)\((?:'([^']+)'|"([^"]+)")|HttpError\(\d+, (?:'([^']+)'|"([^"]+)")|error: '([^']+)'/g)) texts.add(m.slice(1).find((x) => x !== undefined)!);
     }
     texts.add('Not found');
     texts.add('You do not have access to this');

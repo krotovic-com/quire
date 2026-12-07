@@ -2,18 +2,24 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Preset, ProviderId, TranslationEngine, UserSettings } from '@quire/shared';
-import { DEFAULT_PRESETS, LANGUAGES, PROVIDERS, THEME_COLORS, fontStack, isBundledUiLanguage } from '@quire/shared';
+import { DEFAULT_PRESETS, LANGUAGES, PROVIDERS, THEME_COLORS, can, fontStack, isBundledUiLanguage } from '@quire/shared';
 import type { PresetSettings } from '@quire/shared';
 import { api } from '../lib/api';
 import { useInfo, useLibraries, useMe, usePresets, useSettings } from '../lib/hooks';
 import { Icon } from '../components/Icon';
 import { Avatar, ErrorText, Toggle, useToast } from '../components/ui';
 import { DevicesSection, OfflineDictionaries, StorageSection } from './SettingsSections';
+import { GroupsSection, ServicesSection, UsersSection } from './AdminSections';
 import { displayLanguage, nativeLanguage, useI18n, useT, type T } from '../lib/i18n';
 
 const SECTIONS = [
   ['profile', 'settings.profile'], ['presets', 'settings.presets'], ['sources', 'settings.sources'], ['lookup', 'settings.lookup'], ['libraries', 'settings.libraries'],
   ['storage', 'settings.storage'], ['devices', 'settings.devices'],
+] as const;
+
+/** Sections for administrators, each shown to people whose groups allow it. */
+const ADMIN_SECTIONS = [
+  ['users', 'settings.users', 'users.manage'], ['groups', 'settings.groups', 'users.manage'], ['services', 'settings.services', 'settings.manage'],
 ] as const;
 
 /** Languages offered for the app itself: the ones Quire ships first, then the rest (translated by AI). */
@@ -41,7 +47,7 @@ function UiLanguageOptions({ ai }: { ai: boolean }) {
 }
 
 /** The person's own app language, and for admins the default for everyone. */
-function LanguageSettings({ settings, isAdmin, onSave }: { settings: UserSettings; isAdmin: boolean; onSave: (patch: Partial<UserSettings>) => void }) {
+function LanguageSettings({ settings, canManage, onSave }: { settings: UserSettings; canManage: boolean; onSave: (patch: Partial<UserSettings>) => void }) {
   const { t, lang, translating } = useI18n();
   const info = useInfo();
   const qc = useQueryClient();
@@ -61,7 +67,7 @@ function LanguageSettings({ settings, isAdmin, onSave }: { settings: UserSetting
         <span className="xs">{ai ? t('language.appHint') : t('language.appHintNoAi')}</span>
       </label>
       {translating && <div className="note">{t('language.translating', { language: displayLanguage(lang, lang) })}</div>}
-      {isAdmin && (
+      {canManage && (
         <label className="field">{t('language.default')}
           <select className="input" style={{ maxWidth: 360 }} value={serverDefault} disabled={admin.isPending} onChange={(e) => admin.mutate(e.target.value)}>
             <UiLanguageOptions ai={ai} />
@@ -133,6 +139,7 @@ export function SettingsPage() {
     [order[i], order[j]] = [order[j]!, order[i]!];
     save.mutate({ sourceOrder: order });
   };
+  const adminSections = ADMIN_SECTIONS.filter(([, , p]) => can(me.data, p));
   const toggleSource = (id: ProviderId, on: boolean) => save.mutate({ disabledSources: on ? s.disabledSources.filter((x) => x !== id) : [...s.disabledSources, id] });
 
   return (
@@ -141,6 +148,8 @@ export function SettingsPage() {
       <div className="settings">
         <nav className="nav hide-mobile" aria-label={t('settings.sections')}>
           {SECTIONS.map(([id, label]) => <a key={id} href={`#${id}`}>{t(label)}</a>)}
+          {adminSections.length > 0 && <span className="eyebrow" style={{ padding: '16px 12px 4px' }}>{t('settings.administration')}</span>}
+          {adminSections.map(([id, label]) => <a key={id} href={`#${id}`}>{t(label)}</a>)}
         </nav>
         <div className="content">
           <section id="profile" className="stack">
@@ -156,7 +165,7 @@ export function SettingsPage() {
               <button className="btn" disabled={!pw.current || pw.next.length < 8 || changePw.isPending}>{t('settings.changePassword')}</button>
             </form>
             <ErrorText error={changePw.error} />
-            <LanguageSettings settings={s} isAdmin={me.data.isAdmin} onSave={(patch) => save.mutate(patch)} />
+            <LanguageSettings settings={s} canManage={can(me.data, 'settings.manage')} onSave={(patch) => save.mutate(patch)} />
           </section>
 
           <section id="presets" className="stack">
@@ -250,6 +259,9 @@ export function SettingsPage() {
           </section>
           <StorageSection />
           <DevicesSection />
+          {can(me.data, 'users.manage') && <UsersSection />}
+          {can(me.data, 'users.manage') && <GroupsSection />}
+          {can(me.data, 'settings.manage') && <ServicesSection />}
           <ErrorText error={save.error} />
         </div>
       </div>

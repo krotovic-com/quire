@@ -48,7 +48,7 @@ export function readingRoutes(app: FastifyInstance, ctx: AppContext, dict: Dicti
       WHERE m.user_id = ? GROUP BY l.id ORDER BY l.created_at`).all(u.id) as StorageInfo['libraries'];
     const addedByYou = db.prepare('SELECT COUNT(*) AS books, COALESCE(SUM(file_size), 0) AS bytes FROM books WHERE added_by = ?').get(u.id) as StorageInfo['addedByYou'];
     let server: StorageInfo['server'] = null;
-    if (u.isAdmin) {
+    if (u.permissions.includes('server.view')) {
       const all = db.prepare('SELECT COUNT(*) AS books, COALESCE(SUM(file_size), 0) AS bytes FROM books').get() as { books: number; bytes: number };
       let diskFree: number | null = null;
       let diskTotal: number | null = null;
@@ -65,12 +65,12 @@ export function readingRoutes(app: FastifyInstance, ctx: AppContext, dict: Dicti
   // ---- Offline dictionary packs (server-wide; admins manage them) ----
   const requireAdmin = (req: Parameters<typeof requireUser>[0]) => {
     const u = requireUser(req);
-    if (!u.isAdmin) throw forbidden('Only an administrator can manage dictionaries.');
+    if (!u.permissions.includes('dictionaries.manage')) throw forbidden('Only an administrator can manage dictionaries.');
     return u;
   };
   app.get('/api/dictionaries', async (req): Promise<DictPacksInfo> => {
     const u = requireUser(req);
-    return { packs: dict.list(), canManage: u.isAdmin, downloadTemplate: ctx.config.offline ? null : dict.template };
+    return { packs: dict.list(), canManage: u.permissions.includes('dictionaries.manage'), downloadTemplate: ctx.config.offline ? null : dict.template };
   });
   app.post<{ Params: { lang: string } }>('/api/dictionaries/:lang/download', async (req) => {
     requireAdmin(req);

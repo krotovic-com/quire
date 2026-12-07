@@ -24,11 +24,17 @@ import { readingRoutes } from './routes/reading.js';
 import { DictionaryPacks } from './services/dictionaries.js';
 import { UiTranslations } from './services/uiTranslations.js';
 import { i18nRoutes } from './routes/i18n.js';
+import { adminRoutes } from './routes/admin.js';
+import { SecretBox } from './lib/secrets.js';
+import { serviceKeys } from './services/serviceSettings.js';
 
 export interface BuildOptions {
   config: Config;
   fetch?: FetchFn;
+  /** Fixed AI client (tests). When left out, one is made from the credentials in effect. */
   ai?: AiClient | null;
+  /** Makes the AI client when `ai` is left out (tests). */
+  aiFactory?: (model: string, apiKey: string | undefined) => AiClient;
   logger?: boolean;
 }
 
@@ -51,12 +57,21 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
   const { config } = opts;
   ensureWritableDataDir(config.dataDir);
   const db = openDb(path.join(config.dataDir, 'quire.db'));
+  const makeAi = opts.aiFactory ?? ((model: string, apiKey: string | undefined) => new AnthropicAi(model, apiKey));
+  let aiCache: { sig: string; client: AiClient | null } | null = null;
   const ctx: AppContext = {
     db,
     config,
     storage: new Storage(config.dataDir),
+    secrets: new SecretBox(config.dataDir, config.secretKey),
     fetch: opts.fetch ?? fetch,
-    ai: opts.ai !== undefined ? opts.ai : config.keys.anthropic ? new AnthropicAi(config.anthropicModel) : null,
+    get ai() {
+      if (opts.ai !== undefined) return opts.ai;
+      const k = serviceKeys(ctx);
+      const sig = `${k.anthropicApiKey ?? ''}\n${k.aiModel}`;
+      if (aiCache?.sig !== sig) aiCache = { sig, client: k.anthropicApiKey || k.anthropicEnv ? makeAi(k.aiModel, k.anthropicApiKey) : null };
+      return aiCache.client;
+    },
   };
   const queue = new JobQueue(ctx);
   const dict = new DictionaryPacks(ctx);
@@ -95,6 +110,7 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
   meRoutes(app, ctx);
   readingRoutes(app, ctx, dict);
   i18nRoutes(app, ctx, ui);
+  adminRoutes(app, ctx);
   app.get('/api/health', async () => ({ ok: true }));
 
   if (config.webDist && fs.existsSync(config.webDist)) {
