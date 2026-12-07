@@ -330,9 +330,11 @@ export const EpubView = forwardRef<EpubHandle, Props>(function EpubView(props, r
         if (m && scrolled) {
           // The finger was scrolling within the chapter: finish (or undo) that scroll, then let epub.js take the page turn.
           if (dir && Math.sign(scrolled) === dir) {
+            // Stay on the page we slid to and just tell epub.js where we are. Restoring the old position and
+            // calling next()/prev() would flash the old page for a frame, since epub.js turns on the next frame.
             void animateScroll(m, s.base + dir * m.layout!.delta).then(() => {
-              scrollTo(m, s.base);
-              void (dir > 0 ? rendition.next() : rendition.prev());
+              (m as Manager & { scrollLeft?: number }).scrollLeft = m.container!.scrollLeft;
+              void (rendition as unknown as { reportLocation(): Promise<void> }).reportLocation();
             });
           } else springBack(s);
           return;
