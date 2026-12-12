@@ -6,8 +6,9 @@ import type { AppContext } from '../context.js';
 import { requireUser } from '../lib/auth.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { sendFile } from '../lib/sendFile.js';
-import { acceptReview, addToLibrary, editMetadata, getBook, listBooks, listGroups, metadataValues, removeFromLibrary, type ListQuery, requireBook, setProgress } from '../services/books.js';
+import { acceptReview, addToLibrary, editMetadata, getBook, listBooks, listGroups, metadataValues, removeFromLibrary, type ListQuery, requireBook } from '../services/books.js';
 import { setBookOverride } from '../services/presets.js';
+import { deviceIdSchema, LEGACY_DEVICE, syncProgress } from '../services/progress.js';
 import { requireRole } from '../services/libraries.js';
 import { refreshBook } from '../metadata/pipeline.js';
 import { downloadImage, saveCover } from '../metadata/cover.js';
@@ -91,10 +92,12 @@ export function bookRoutes(app: FastifyInstance, ctx: AppContext) {
     return { ok: true, deleted };
   });
 
+  // Older clients: one position, stamped now. Current clients sync through /api/progress/sync.
   app.put<{ Params: IdParams }>('/api/books/:id/progress', async (req) => {
     const u = requireUser(req);
-    const b = z.object({ percent: z.number().min(0).max(1), location: z.string().max(2000).nullable() }).parse(req.body);
-    setProgress(db, u.id, req.params.id, b.percent, b.location);
+    const b = z.object({ percent: z.number().min(0).max(1), location: z.string().max(2000).nullable(), deviceId: deviceIdSchema.optional() }).parse(req.body);
+    requireBook(db, u.id, req.params.id);
+    syncProgress(db, u.id, b.deviceId ?? LEGACY_DEVICE, req.headers['user-agent'] ?? null, [{ bookId: req.params.id, percent: b.percent, location: b.location, updatedAt: new Date().toISOString() }]);
     return { ok: true };
   });
 

@@ -478,6 +478,22 @@ export const en = {
   'devices.activity': 'Active {ago} · signed in {date}',
   'devices.signOutOthers': 'Sign out all other devices',
 
+  // Reading progress across devices
+  'progress.newerTitle': 'Continue from {device}?',
+  'progress.newerDetail': 'You were at {where} there {ago}.',
+  'progress.jump': 'Go to {where}',
+  'progress.stay': 'Stay at {where}',
+  'progress.pageN': 'page {page}',
+  'progress.earlierDevice': 'Earlier progress',
+  'readingDevices.title': 'Reading progress',
+  'readingDevices.intro': 'Each device saves where you are, even offline, and syncs when it is back online. When another device has read more recently, the reader asks where to continue.',
+  'readingDevices.thisName': 'Name of this device',
+  'readingDevices.renamed': 'Device name saved',
+  'readingDevices.activity#one': '{count} book · synced {ago}',
+  'readingDevices.activity#other': '{count} books · synced {ago}',
+  'readingDevices.forget': 'Forget',
+  'readingDevices.forgetConfirm': 'Forget this device and the reading positions it saved?',
+
   // Administration: users, groups, services
   'settings.administration': 'Administration',
   'settings.users': 'Users',

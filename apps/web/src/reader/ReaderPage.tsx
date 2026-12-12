@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { EpubCFI, type NavItem } from 'epubjs';
-import type { Highlight, HighlightColor, Preset, PresetSettings } from '@quire/shared';
+import type { Highlight, HighlightColor, Preset, PresetSettings, ReadingPosition } from '@quire/shared';
 import { DEFAULT_PRESETS, THEME_COLORS } from '@quire/shared';
 import { api, fileUrl } from '../lib/api';
 import { useIsMobile, usePresets, useSettings } from '../lib/hooks';
@@ -14,7 +14,9 @@ import { ComicView, type ComicHandle } from './ComicView';
 import { Formatting } from './Formatting';
 import { Lookup } from './Lookup';
 import type { WordHit } from './textAt';
-import { displayLanguage, useI18n, useT } from '../lib/i18n';
+import { displayLanguage, timeAgo, useI18n, useT } from '../lib/i18n';
+import { decideStart, deviceId, localProgress, newerElsewhere, recordProgress, type StartDecision } from '../lib/progress';
+import { deviceLabel } from '../lib/device';
 
 const same = (a: PresetSettings, b: PresetSettings) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -78,31 +80,76 @@ export default function ReaderPage() {
   const epub = useRef<EpubHandle>(null);
   const comic = useRef<ComicHandle>(null);
 
+  // Where to open, decided once: this device's own last position (saved here, or the server's copy of it),
+  // else the newest position from any device. If another device has read further since, offer it instead of jumping.
+  const device = useMemo(() => deviceId(), []);
+  const positions = useQuery({
+    queryKey: ['positions', id], queryFn: () => api.positions(id),
+    retry: false, staleTime: 0, gcTime: 0, networkMode: 'always', refetchOnWindowFocus: true, refetchOnReconnect: true,
+  });
+  const [waited, setWaited] = useState(false);
+  useEffect(() => { const tm = setTimeout(() => setWaited(true), 2500); return () => clearTimeout(tm); }, []);
+  const [start, setStart] = useState<StartDecision['start'] | undefined>(undefined);
+  const [offer, setOffer] = useState<ReadingPosition | null>(null);
+  const dismissed = useRef(new Set<string>());
   useEffect(() => {
-    if (b && page === null && isComic) setPage(Math.max(0, Number(b.progress?.location ?? 0) || 0));
-  }, [b, isComic, page]);
+    if (start !== undefined || !b || (positions.isPending && !waited)) return;
+    const d = decideStart(localProgress(id), positions.data ?? null, device, b.progress ?? null);
+    setStart(d.start);
+    if (!jumpTo && d.newer) setOffer(d.newer);
+  }, [start, b, positions.isPending, positions.data, waited, id, device, jumpTo]);
+  // Coming back to an open book (tab focus, reconnect): offer progress made on another device meanwhile.
+  useEffect(() => {
+    if (start === undefined || !positions.data || jumpTo) return;
+    const mine = localProgress(id);
+    const cur = (mine && (!start || mine.updatedAt > start.updatedAt) ? mine : start) ?? { percent: 0, location: null, updatedAt: '' };
+    const n = newerElsewhere(cur, positions.data.filter((p) => p.deviceId !== device));
+    if (n && !dismissed.current.has(`${n.deviceId}@${n.updatedAt}`)) setOffer(n);
+  }, [positions.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Save progress (debounced) — private to you.
-  const saveTimer = useRef<number>(0);
-  const saveProgress = useCallback((percent: number, location: string | null) => {
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      void api.setProgress(id, percent, location).then(() => qc.invalidateQueries({ queryKey: ['books'] }));
-    }, 800);
-  }, [id, qc]);
+  useEffect(() => {
+    if (isComic && page === null && start !== undefined) setPage(Math.max(0, Number(start?.location ?? 0) || 0));
+  }, [isComic, page, start]);
+
+  // Save progress on this device right away; it syncs in the background (lib/progress). Private to you.
+  // The place the book opened at is not saved until you move: re-saving it would stamp an old position as new.
+  const baseline = useRef<{ location: string | null } | null>(null);
+  const moved = useRef(false);
+  const hasMoved = useCallback((location: string | null) => {
+    if (moved.current) return true;
+    if (!baseline.current) { baseline.current = { location }; return false; }
+    if (location === baseline.current.location) return false;
+    moved.current = true;
+    return true;
+  }, []);
 
   const onRelocate = useCallback((r: Relocation) => {
     setLoc((prev) => { if (prev && prev.cfi !== r.cfi) { setLookup(null); setSelection(null); setEditing(null); } return r; });
-    if (r.percent !== null) saveProgress(r.atEnd ? 1 : r.percent, r.cfi);
-  }, [saveProgress]);
+    if (hasMoved(r.cfi) && r.percent !== null) recordProgress(id, r.atEnd ? 1 : r.percent, r.cfi);
+  }, [hasMoved, id]);
 
   useEffect(() => {
     if (!isComic || page === null || !pages.data) return;
-    saveProgress(pages.data.count <= 1 ? 1 : page / (pages.data.count - 1), String(page));
-  }, [page, isComic, pages.data, saveProgress]);
+    if (hasMoved(String(page))) recordProgress(id, pages.data.count <= 1 ? 1 : page / (pages.data.count - 1), String(page));
+  }, [page, isComic, pages.data, hasMoved, id]);
 
-  useEffect(() => () => window.clearTimeout(saveTimer.current), []);
-  useEffect(() => { if (b?.format === 'pdf' && !b.progress) void api.setProgress(id, 0.01, null); }, [b, id]);
+  useEffect(() => { if (b?.format === 'pdf' && start === null) recordProgress(id, 0.01, null); }, [b, id, start]);
+
+  const where = (p: { percent: number; location: string | null }) =>
+    isComic ? tr('progress.pageN', { page: (Number(p.location) || 0) + 1 }) : `${Math.round(p.percent * 100)}%`;
+  const acceptOffer = () => {
+    if (!offer) return;
+    dismissed.current.add(`${offer.deviceId}@${offer.updatedAt}`);
+    moved.current = true;
+    if (isComic) setPage(Math.max(0, Number(offer.location) || 0));
+    else if (offer.location) epub.current?.goTo(offer.location);
+    else epub.current?.goToPercent(offer.percent);
+    setOffer(null);
+  };
+  const dismissOffer = () => {
+    if (offer) dismissed.current.add(`${offer.deviceId}@${offer.updatedAt}`);
+    setOffer(null);
+  };
 
   const updatePreset = useMutation({
     mutationFn: () => api.updatePreset(activeId!, { settings: draft! }),
@@ -162,7 +209,7 @@ export default function ReaderPage() {
   }, [loc, toc]);
 
   const t = THEME_COLORS[draft?.theme ?? 'dark'];
-  const percent = isComic ? (pages.data && page !== null ? (pages.data.count <= 1 ? 1 : page / (pages.data.count - 1)) : 0) : loc?.percent ?? b?.progress?.percent ?? 0;
+  const percent = isComic ? (pages.data && page !== null ? (pages.data.count <= 1 ? 1 : page / (pages.data.count - 1)) : 0) : loc?.percent ?? start?.percent ?? 0;
   const minutesLeft = loc?.remainingLocations != null ? Math.round((loc.remainingLocations * 1600) / 1100) : null;
   const language = b?.metadata.language ?? 'en';
 
@@ -214,8 +261,8 @@ export default function ReaderPage() {
       <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', position: 'relative', overflow: 'hidden' }}>
         {error && <div className="error" style={{ margin: 24 }}>{error.startsWith('epub-open-failed: ') ? tr('reader.epubFailed', { detail: error.slice(18) }) : error}</div>}
         {isEpub && file.error && <div className="error" style={{ margin: 24 }}>{errorText(file.error)}</div>}
-        {isEpub && file.data && (
-          <EpubView ref={epub} data={file.data} bookId={id} language={language} settings={draft} initialCfi={jumpTo ?? b.progress?.location ?? null}
+        {isEpub && file.data && start !== undefined && (
+          <EpubView ref={epub} data={file.data} bookId={id} language={language} settings={draft} initialCfi={jumpTo ?? start?.location ?? null}
             highlights={highlights}
             onReady={setToc} onRelocate={onRelocate} onError={setError}
             onLookup={(hit, rect) => { setLookup({ hit, rect }); setSelection(null); setEditing(null); setChrome(true); }}
@@ -247,6 +294,18 @@ export default function ReaderPage() {
           </aside>
         )}
       </div>
+
+      {offer && (
+        <div role="dialog" aria-label={tr('progress.newerTitle', { device: deviceLabel(tr, offer) })} className="progress-offer"
+          style={{ position: 'fixed', left: '50%', transform: 'translateX(-50%)', bottom: 'calc(64px + env(safe-area-inset-bottom, 0px))', zIndex: 40, width: 'min(420px, calc(100vw - 24px))', background: '#FFFFFF', color: '#15161A', border: '1px solid #E3E2DD', borderRadius: 14, boxShadow: '0 12px 32px rgba(0,0,0,.18)', padding: 14 }}>
+          <div style={{ fontWeight: 600 }}>{tr('progress.newerTitle', { device: deviceLabel(tr, offer) })}</div>
+          <div className="small muted" style={{ marginTop: 2 }}>{tr('progress.newerDetail', { where: where(offer), ago: timeAgo(tr, lang, offer.updatedAt) })}</div>
+          <div className="row" style={{ gap: 8, marginTop: 12, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <button className="btn sm ghost" onClick={dismissOffer}>{tr('progress.stay', { where: where(isComic ? { percent, location: String(page ?? 0) } : { percent, location: null }) })}</button>
+            <button className="btn sm primary" onClick={acceptOffer}>{tr('progress.jump', { where: where(offer) })}</button>
+          </div>
+        </div>
+      )}
 
       <footer style={{ ...barStyle, borderTop: `1px solid ${t.rule}`, paddingBottom: 'calc(8px + env(safe-area-inset-bottom, 0px))', fontSize: 12, color: t.muted }}>
         {isComic ? (

@@ -359,3 +359,25 @@ export interface CleanupState {
   /** Claude can be used here: a key is set, the server is online, and the person hasn't turned AI off. */
   aiAvailable: boolean;
 }
+
+/** One device's last reading position in a book. Positions are private to their reader. */
+export interface ReadingPosition {
+  deviceId: string;
+  /** The name you gave the device, if any. Show describeDevice(userAgent) otherwise. */
+  deviceName: string | null;
+  userAgent: string | null;
+  percent: number;
+  /** EPUB CFI, or the page index for comics. */
+  location: string | null;
+  /** When the device was at this position (device clock, never later than the server's). */
+  updatedAt: string;
+}
+
+/** A position a device recorded, possibly while offline, waiting to reach the server. */
+export interface ProgressItem { bookId: string; percent: number; location: string | null; updatedAt: string }
+export interface ProgressSyncRequest { deviceId: string; items: ProgressItem[] }
+/** applied: now stored; stale: the server already had a newer position from this device; gone: the book is deleted or no longer yours. */
+export interface ProgressSyncResponse { results: { bookId: string; updatedAt: string; status: 'applied' | 'stale' | 'gone' }[] }
+
+/** A browser or app that has synced reading progress. */
+export interface ReadingDevice { id: string; name: string | null; userAgent: string | null; lastSyncAt: string; books: number }

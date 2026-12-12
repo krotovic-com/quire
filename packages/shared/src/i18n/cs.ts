@@ -511,6 +511,24 @@ export const cs: Record<keyof typeof en, string> & Record<string, string> = {
   'devices.activity': 'Aktivní {ago} · přihlášeno {date}',
   'devices.signOutOthers': 'Odhlásit všechna ostatní zařízení',
 
+  // Pozice ve čtení napříč zařízeními
+  'progress.newerTitle': 'Pokračovat ze zařízení {device}?',
+  'progress.newerDetail': 'Tam jste byli na {where} {ago}.',
+  'progress.jump': 'Přejít na {where}',
+  'progress.stay': 'Zůstat na {where}',
+  'progress.pageN': 'straně {page}',
+  'progress.earlierDevice': 'Dřívější pozice',
+  'readingDevices.title': 'Pozice ve čtení',
+  'readingDevices.intro': 'Každé zařízení si ukládá, kde jste, i bez připojení, a po připojení ji synchronizuje. Když jste mezitím četli na jiném zařízení, čtečka se zeptá, kde pokračovat.',
+  'readingDevices.thisName': 'Název tohoto zařízení',
+  'readingDevices.renamed': 'Název zařízení uložen',
+  'readingDevices.activity#one': '{count} kniha · synchronizováno {ago}',
+  'readingDevices.activity#few': '{count} knihy · synchronizováno {ago}',
+  'readingDevices.activity#many': '{count} knihy · synchronizováno {ago}',
+  'readingDevices.activity#other': '{count} knih · synchronizováno {ago}',
+  'readingDevices.forget': 'Zapomenout',
+  'readingDevices.forgetConfirm': 'Zapomenout toto zařízení a pozice ve čtení, které uložilo?',
+
   // Administration: users, groups, services
   'settings.administration': 'Správa',
   'settings.users': 'Uživatelé',

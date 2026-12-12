@@ -1,6 +1,8 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useMe } from './lib/hooks';
+import { onProgressSynced, setProgressUser, startProgressSync } from './lib/progress';
 import { Shell } from './components/Shell';
 import { LoginPage } from './pages/Login';
 import { LibraryPage } from './pages/Library';
@@ -17,6 +19,19 @@ const ReaderPage = lazy(() => import('./reader/ReaderPage'));
 export function App() {
   const me = useMe();
   const loc = useLocation();
+  const qc = useQueryClient();
+  const userId = me.data?.id ?? null;
+  // Reading progress is saved on this device first and synced in the background.
+  useEffect(() => {
+    setProgressUser(userId);
+    if (!userId) return;
+    const stop = startProgressSync();
+    const off = onProgressSynced((ids) => {
+      void qc.invalidateQueries({ queryKey: ['books'] });
+      for (const id of ids) void qc.invalidateQueries({ queryKey: ['book', id] });
+    });
+    return () => { stop(); off(); };
+  }, [userId, qc]);
   if (me.isLoading) return null;
   if (!me.data) {
     return (

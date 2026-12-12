@@ -21,6 +21,7 @@ import { bookRoutes } from './routes/books.js';
 import { uploadRoutes } from './routes/uploads.js';
 import { meRoutes } from './routes/me.js';
 import { readingRoutes } from './routes/reading.js';
+import { progressRoutes } from './routes/progress.js';
 import { DictionaryPacks } from './services/dictionaries.js';
 import { UiTranslations } from './services/uiTranslations.js';
 import { i18nRoutes } from './routes/i18n.js';
@@ -110,6 +111,7 @@ export async function buildApp(opts: BuildOptions): Promise<{ app: FastifyInstan
   uploadRoutes(app, ctx, queue);
   meRoutes(app, ctx);
   readingRoutes(app, ctx, dict);
+  progressRoutes(app, ctx);
   i18nRoutes(app, ctx, ui);
   adminRoutes(app, ctx);
   cleanupRoutes(app, ctx);

@@ -193,14 +193,6 @@ export function getBook(db: DB, userId: string, bookId: string): Book {
   return toBook(db, userId, row, access);
 }
 
-export function setProgress(db: DB, userId: string, bookId: string, percent: number, location: string | null) {
-  requireBook(db, userId, bookId);
-  const p = Math.max(0, Math.min(1, percent));
-  db.prepare(`INSERT INTO reading_progress (user_id, book_id, percent, location, updated_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(user_id, book_id) DO UPDATE SET percent = excluded.percent, location = excluded.location, updated_at = excluded.updated_at`)
-    .run(userId, bookId, p, location, nowIso());
-}
-
 export function addToLibrary(db: DB, userId: string, bookId: string, libraryId: string) {
   requireBook(db, userId, bookId);
   requireRole(db, userId, libraryId, 'editor');
