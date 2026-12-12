@@ -1,6 +1,6 @@
 import type {
   AdminSettings, UiMessagesResponse, CleanupCheck, CleanupState, MetadataField, ManagedUser, ServiceConfig, UserGroup, Permission,
-  DictPack, DictPacksInfo, Highlight, HighlightColor, HighlightWithBook, SessionInfo, StorageInfo,
+  DictPack, DictPacksInfo, ReadingDevice, ReadingPosition, Highlight, HighlightColor, HighlightWithBook, SessionInfo, StorageInfo,
   Book, BookGroup, BookMetadata, GroupBy, MetadataValues, Library, LibraryInvite, LibraryMember, LibraryRole, LookupResult, Preset, PresetSettings, ServerInfo, UploadJob, User, UserSettings,
 } from '@quire/shared';
 
@@ -63,7 +63,10 @@ export const api = {
   uploadCover: (id: string, file: File) => { const f = new FormData(); f.append('cover', file); return req<Book>('PUT', `/api/books/${id}/cover`, f); },
   addToLibrary: (id: string, libraryId: string) => req<Book>('POST', `/api/books/${id}/libraries`, { libraryId }),
   removeFromLibrary: (id: string, libraryId: string) => req<{ deleted: boolean }>('DELETE', `/api/books/${id}/libraries/${libraryId}`),
-  setProgress: (id: string, percent: number, location: string | null) => req('PUT', `/api/books/${id}/progress`, { percent, location }),
+  positions: (id: string) => req<ReadingPosition[]>('GET', `/api/books/${id}/positions`),
+  readingDevices: () => req<ReadingDevice[]>('GET', '/api/reading-devices'),
+  renameReadingDevice: (id: string, name: string | null) => req<ReadingDevice>('PATCH', `/api/reading-devices/${encodeURIComponent(id)}`, { name }),
+  forgetReadingDevice: (id: string) => req<{ ok: true }>('DELETE', `/api/reading-devices/${encodeURIComponent(id)}`),
   setBookPreset: (id: string, presetId: string | null) => req<Book>('PUT', `/api/books/${id}/preset`, { presetId }),
   pageCount: (id: string) => req<{ count: number }>('GET', `/api/books/${id}/pages`),
 

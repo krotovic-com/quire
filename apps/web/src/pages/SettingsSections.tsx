@@ -9,15 +9,10 @@ import { clearOffline, deviceUsage, offlineList, offlineSupported, removeOffline
 import { Icon } from '../components/Icon';
 import { ErrorText, useToast } from '../components/ui';
 import { displayLanguage, timeAgo, useI18n, type T } from '../lib/i18n';
+import { describeDevice, deviceLabel } from '../lib/device';
+import { deviceId } from '../lib/progress';
 
-/** "Safari on iPhone", "Chrome on Windows"… from a user-agent string. */
-export function describeDevice(t: T, ua: string | null): string {
-  if (!ua) return t('devices.unknown');
-  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : null;
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /OPR\//.test(ua) ? 'Opera' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : null;
-  if (browser && os) return t('devices.browserOn', { browser, os });
-  return browser ?? os ?? ua.slice(0, 40);
-}
+export { describeDevice };
 
 const statusText = (t: T, p: DictPack) =>
   p.status === 'ready' ? t('dict.entries', { count: p.entries }) : p.status === 'installing' ? p.message || t('dict.installingDots') : t('dict.failed', { detail: p.message });
@@ -190,6 +185,55 @@ export function DevicesSection() {
       </div>
       {list.length > 1 && <div><button className="btn" onClick={() => others.mutate()} disabled={others.isPending}><Icon name="logout" size={16} /> {t('devices.signOutOthers')}</button></div>}
       <ErrorText error={revoke.error ?? others.error} />
+      <ReadingDevices />
     </section>
+  );
+}
+
+/** Devices that sync reading progress: name this one (shown when another device offers where to continue), forget old ones. */
+function ReadingDevices() {
+  const { t, lang } = useI18n();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const here = deviceId();
+  const q = useQuery({ queryKey: ['reading-devices'], queryFn: api.readingDevices });
+  const mine = q.data?.find((d) => d.id === here);
+  const [name, setName] = useState<string | null>(null);
+  const rename = useMutation({
+    mutationFn: (n: string) => api.renameReadingDevice(here, n.trim() || null),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['reading-devices'] }); setName(null); toast(t('readingDevices.renamed')); },
+  });
+  const forget = useMutation({
+    mutationFn: api.forgetReadingDevice,
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['reading-devices'] }); void qc.invalidateQueries({ queryKey: ['books'] }); },
+  });
+  const value = name ?? mine?.name ?? '';
+  return (
+    <div className="stack" style={{ marginTop: 12 }}>
+      <div>
+        <span className="eyebrow">{t('readingDevices.title')}</span>
+        <p className="muted small" style={{ margin: '4px 0 0' }}>{t('readingDevices.intro')}</p>
+      </div>
+      <form className="row" style={{ gap: 8 }} onSubmit={(e) => { e.preventDefault(); rename.mutate(value); }}>
+        <label className="grow stack" style={{ gap: 4 }}>
+          <span className="small">{t('readingDevices.thisName')}</span>
+          <input className="input" value={value} maxLength={60} placeholder={describeDevice(t, navigator.userAgent)} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <button className="btn" style={{ alignSelf: 'flex-end' }} disabled={name === null || rename.isPending}>{t('common.save')}</button>
+      </form>
+      <div>
+        {(q.data ?? []).map((d) => (
+          <div key={d.id} className="source-row">
+            <Icon name={/iPhone|Android/.test(d.userAgent ?? '') ? 'book' : 'library'} />
+            <div className="grow">
+              <div style={{ fontWeight: 600 }}>{deviceLabel(t, { deviceId: d.id, deviceName: d.name, userAgent: d.userAgent })}{d.id === here && <span className="badge" style={{ marginLeft: 8 }}>{t('devices.this')}</span>}</div>
+              <div className="small muted">{t('readingDevices.activity', { count: d.books, ago: timeAgo(t, lang, d.lastSyncAt) })}</div>
+            </div>
+            {d.id !== here && <button className="btn sm ghost danger" disabled={forget.isPending} onClick={() => { if (confirm(t('readingDevices.forgetConfirm'))) forget.mutate(d.id); }}>{t('readingDevices.forget')}</button>}
+          </div>
+        ))}
+      </div>
+      <ErrorText error={rename.error ?? forget.error} />
+    </div>
   );
 }

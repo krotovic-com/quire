@@ -5,7 +5,8 @@ import type { Preset, ProviderId, TranslationEngine, UserSettings } from '@quire
 import { DEFAULT_PRESETS, LANGUAGES, PROVIDERS, THEME_COLORS, can, fontStack, isBundledUiLanguage } from '@quire/shared';
 import type { PresetSettings } from '@quire/shared';
 import { api } from '../lib/api';
-import { useInfo, useLibraries, useMe, usePresets, useSettings } from '../lib/hooks';
+import { forgetMe, useInfo, useLibraries, useMe, usePresets, useSettings } from '../lib/hooks';
+import { pushProgress } from '../lib/progress';
 import { Icon } from '../components/Icon';
 import { Avatar, ErrorText, Toggle, useToast } from '../components/ui';
 import { DevicesSection, OfflineDictionaries, StorageSection } from './SettingsSections';
@@ -122,7 +123,8 @@ export function SettingsPage() {
     onSuccess: (s) => qc.setQueryData(['settings'], s),
   });
   const changePw = useMutation({ mutationFn: () => api.changePassword(pw.current, pw.next), onSuccess: () => { setPw({ current: '', next: '' }); toast(t('settings.passwordChanged')); } });
-  const logout = useMutation({ mutationFn: api.logout, onSuccess: () => { qc.clear(); location.href = '/login'; } });
+  // Send reading progress saved on this device before the session ends.
+  const logout = useMutation({ mutationFn: async () => { await pushProgress(); return api.logout(); }, onSuccess: () => { forgetMe(); qc.clear(); location.href = '/login'; } });
   const newPreset = useMutation({
     mutationFn: () => api.createPreset(t('preset.defaultName', { n: (presets.data?.length ?? 0) + 1 }), presets.data?.find((p) => p.id === settings.data?.defaultPresetId)?.settings ?? DEFAULT_PRESETS[0]!.settings),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['presets'] }),

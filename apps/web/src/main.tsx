@@ -18,6 +18,8 @@ const qc = new QueryClient({
       staleTime: 15_000,
       retry: (n, err) => !(err instanceof ApiError && err.status < 500) && n < 2,
       refetchOnWindowFocus: false,
+      // Run once even offline, so the service worker's cached answers (books kept offline) are used.
+      networkMode: 'offlineFirst',
     },
   },
 });

@@ -41,6 +41,12 @@ export default defineConfig({
             options: { cacheName: 'quire-books', expiration: { maxEntries: 60 }, rangeRequests: true },
           },
           {
+            // Other devices' reading positions must be live: a cached answer could offer stale progress.
+            urlPattern: ({ url }) => /^\/api\/books\/[^/]+\/positions$/.test(url.pathname),
+            handler: 'NetworkOnly',
+            method: 'GET',
+          },
+          {
             urlPattern: ({ url }) => url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/auth'),
             handler: 'NetworkFirst',
             method: 'GET',

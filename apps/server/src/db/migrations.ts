@@ -229,4 +229,32 @@ export const MIGRATIONS: string[] = [
     checked_at TEXT NOT NULL
   );
   `,
+  `
+  -- Reading progress per device, so devices can read offline and sync later.
+  -- reading_progress stays as the newest position across devices (used by lists and sorting).
+  CREATE TABLE reading_devices (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT,
+    user_agent TEXT,
+    last_sync_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, id)
+  );
+  CREATE TABLE reading_positions (
+    user_id TEXT NOT NULL,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    percent REAL NOT NULL,
+    location TEXT,
+    updated_at TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, book_id, device_id),
+    FOREIGN KEY (user_id, device_id) REFERENCES reading_devices(user_id, id) ON DELETE CASCADE
+  );
+  -- Progress saved before devices were tracked belongs to one "earlier" device.
+  INSERT INTO reading_devices (user_id, id, name, user_agent, last_sync_at)
+    SELECT user_id, 'legacy', NULL, NULL, MAX(updated_at) FROM reading_progress GROUP BY user_id;
+  INSERT INTO reading_positions (user_id, book_id, device_id, percent, location, updated_at, received_at)
+    SELECT user_id, book_id, 'legacy', percent, location, updated_at, updated_at FROM reading_progress;
+  `,
 ];

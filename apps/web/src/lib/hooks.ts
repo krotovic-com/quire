@@ -1,8 +1,28 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api } from './api';
+import type { User } from '@quire/shared';
+import { api, ApiError } from './api';
 
-export const useMe = () => useQuery({ queryKey: ['me'], queryFn: api.me, retry: false, staleTime: 60_000 });
+const ME_KEY = 'quire.me';
+/** Who is signed in. Remembered on this device so the app (and books kept offline) still open without a connection. */
+async function fetchMe(): Promise<User> {
+  try {
+    const me = await api.me();
+    try { localStorage.setItem(ME_KEY, JSON.stringify(me)); } catch { /* private mode */ }
+    return me;
+  } catch (e) {
+    if (e instanceof ApiError) {
+      if (e.status === 401) try { localStorage.removeItem(ME_KEY); } catch { /* private mode */ }
+      throw e;
+    }
+    const cached = (() => { try { return JSON.parse(localStorage.getItem(ME_KEY) ?? 'null') as User | null; } catch { return null; } })();
+    if (cached) return cached;
+    throw e;
+  }
+}
+
+export const forgetMe = () => { try { localStorage.removeItem(ME_KEY); } catch { /* private mode */ } };
+export const useMe = () => useQuery({ queryKey: ['me'], queryFn: fetchMe, retry: false, staleTime: 60_000 });
 export const useInfo = () => useQuery({ queryKey: ['info'], queryFn: api.info, staleTime: 300_000 });
 export const useLibraries = () => useQuery({ queryKey: ['libraries'], queryFn: api.libraries });
 export const useSettings = (enabled = true) => useQuery({ queryKey: ['settings'], queryFn: api.settings, enabled });
